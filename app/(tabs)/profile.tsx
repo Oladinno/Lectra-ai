@@ -22,7 +22,7 @@ export default function ProfileScreen() {
   const colorScheme = useColorScheme();
   const C = Colors[colorScheme ?? 'light'];
   const insets = useSafeAreaInsets();
-  const { user, token, signOut } = useAuth();
+  const { user, token, getToken, signOut } = useAuth();
 
   const [lectures, setLectures] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -32,10 +32,11 @@ export default function ProfileScreen() {
     useCallback(() => {
       let active = true;
       const fetchLectures = async () => {
-        if (!token) return;
+        const activeToken = await getToken();
+        if (!activeToken) return;
         try {
           const res = await fetch(`${API_BASE_URL}/api/lectures`, {
-            headers: { 'Authorization': `Bearer ${token}` }
+            headers: { 'Authorization': `Bearer ${activeToken}` }
           });
           if (res.ok) {
             const data = await res.json();
@@ -49,7 +50,7 @@ export default function ProfileScreen() {
       };
       fetchLectures();
       return () => { active = false; };
-    }, [token])
+    }, [token, getToken])
   );
 
   const completed = lectures.filter((l: any) => l.status === 'completed');

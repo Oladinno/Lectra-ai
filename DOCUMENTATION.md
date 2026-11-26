@@ -583,14 +583,15 @@ sequenceDiagram
     UI->>Print: Sharing.shareAsync(pdf_uri)
     Print-->>User: Present Native OS Share Sheet (Save / AirDrop / Print)
 
-    opt Edit Transcript
-        User->>UI: Tap "Edit Transcript" & Modify Text
-        User->>UI: Tap Save
+    opt Edit Transcript Paragraph
+        User->>UI: Tap pencil on a transcript paragraph
+        UI->>UI: Open editor modal prefilled with paragraph text
+        User->>UI: Modify Text & Tap Save
         UI->>API: PUT /api/lectures/{id} { transcript: updated_paragraphs }
         API->>DB: UPDATE lectures SET transcript = ...
         DB-->>API: Updated
-        API-->>UI: 200 OK
-        UI-->>User: Show Success Toast
+        API-->>UI: 200 OK (full lecture, timestamps preserved)
+        UI-->>User: Close modal, refresh transcript
     end
 ```
 
@@ -675,7 +676,7 @@ Lectra AI processes lecture recordings through a resilient 7-phase pipeline desi
 3. Upon detecting `status="completed"`, the client performs a full fetch via `GET /api/lectures/{id}` and seamlessly transitions to `app/detail.tsx`.
 
 ### Phase 7: Client-Side Interactive Study Engines
-- **Audio Scrubber**: Powered by `expo-audio`, tapping any timestamp in the transcript automatically seeks playback to that exact point in time.
+- **Synchronized Audio/Transcript Playback**: Powered by `expo-audio`, tapping any transcript paragraph seeks playback to that paragraph's start time (queuing the seek if the audio hasn't loaded yet). The currently spoken paragraph is highlighted in real time from `currentTime`, and the transcript auto-scrolls to follow playback — pausing briefly whenever the user taps or scrolls manually.
 - **3D Card Flip**: Built with `react-native-reanimated` using a shared value animating from $0^\circ$ to $180^\circ$ with perspective transformation, providing fluid physical card flips on tap.
 - **Interactive Quiz**: Evaluates student choices in real-time, displays score breakdowns, and highlights correct answers.
 - **Print & Share**: Converts the lecture's structured notes and quizzes into a styled HTML document and utilizes `expo-print` to output a clean PDF document for offline printing or native sharing.

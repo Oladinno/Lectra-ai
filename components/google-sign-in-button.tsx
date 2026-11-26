@@ -15,6 +15,7 @@ import { router } from 'expo-router';
 import { Colors } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { logError } from '@/utils/logger';
+import { useAuth } from '@/app/context/auth';
 
 // Warm up WebBrowser for Android performance
 export function useWarmUpBrowser() {
@@ -40,6 +41,7 @@ export function GoogleSignInButton({ onError, disabled }: Props) {
   const [loading, setLoading] = React.useState(false);
 
   const { startOAuthFlow } = useOAuth({ strategy: 'oauth_google' });
+  const { getToken } = useAuth();
 
   const handlePress = useCallback(async () => {
     setLoading(true);
@@ -51,7 +53,8 @@ export function GoogleSignInButton({ onError, disabled }: Props) {
 
       if (createdSessionId && setActive) {
         await setActive({ session: createdSessionId });
-
+        // Retrieve fresh token now that session is active
+        await getToken();
         router.replace('/(tabs)');
       } else {
         // OAuth flow requires additional steps (e.g. MFA / 2FA)
@@ -63,7 +66,7 @@ export function GoogleSignInButton({ onError, disabled }: Props) {
       onError?.(message);
       setLoading(false);
     }
-  }, [startOAuthFlow, onError]);
+  }, [startOAuthFlow, getToken, onError]);
 
   const busy = loading || disabled;
 

@@ -185,7 +185,7 @@ export default function DetailScreen() {
   const C = Colors[colorScheme ?? 'light'];
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
-  const { token } = useAuth();
+  const { token, getToken } = useAuth();
 
   const [activeTab, setActiveTab] = useState<Tab>('transcript');
   const [lecture, setLecture] = useState<any>(null);
@@ -214,8 +214,13 @@ export default function DetailScreen() {
     if (!id) { setLoading(false); return; }
     const fetchLecture = async () => {
       try {
+        const activeToken = await getToken();
+        const headers: Record<string, string> = {};
+        if (activeToken) {
+          headers['Authorization'] = `Bearer ${activeToken}`;
+        }
         const response = await fetch(`${API_BASE_URL}/api/lectures/${id}`, {
-          headers: { 'Authorization': `Bearer ${token}` }
+          headers
         });
         if (response.ok) {
           const data = await response.json();
@@ -231,7 +236,7 @@ export default function DetailScreen() {
       }
     };
     fetchLecture();
-  }, [id]);
+  }, [id, getToken]);
 
   // ── Audio playback ──────────────────────────────────────────────────────────
   async function toggleAudio() {
@@ -276,9 +281,13 @@ export default function DetailScreen() {
     if (!editTitle.trim()) return;
     setSaving(true);
     try {
+      const activeToken = await getToken();
       const res = await fetch(`${API_BASE_URL}/api/lectures/${id}`, {
         method: 'PUT',
-        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+        headers: {
+          'Authorization': activeToken ? `Bearer ${activeToken}` : '',
+          'Content-Type': 'application/json',
+        },
         body: JSON.stringify({ title: editTitle }),
       });
       if (res.ok) {
@@ -309,9 +318,12 @@ export default function DetailScreen() {
           onPress: async () => {
             try {
               player.pause();
+              const activeToken = await getToken();
               const res = await fetch(`${API_BASE_URL}/api/lectures/${id}`, {
                 method: 'DELETE',
-                headers: { 'Authorization': `Bearer ${token}` },
+                headers: {
+                  'Authorization': activeToken ? `Bearer ${activeToken}` : '',
+                },
               });
               if (res.ok) {
                 router.replace('/(tabs)');

@@ -33,7 +33,7 @@ export default function RecordScreen() {
   const C = Colors[colorScheme ?? 'light'];
   const insets = useSafeAreaInsets();
 
-  const { token } = useAuth();
+  const { token, getToken } = useAuth();
   const [state, setState] = useState<RecordingState>('idle');
   const [elapsed, setElapsed] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -151,13 +151,14 @@ export default function RecordScreen() {
       }
 
       const defaultTitle = `Lecture ${new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
+      const activeToken = await getToken();
 
       const resData = await new Promise<{ id: string }>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         xhr.open('POST', `${API_BASE_URL}/api/upload`);
         xhr.setRequestHeader('Accept', 'application/json');
-        if (token) {
-          xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+        if (activeToken) {
+          xhr.setRequestHeader('Authorization', `Bearer ${activeToken}`);
         }
 
         xhr.onload = () => {

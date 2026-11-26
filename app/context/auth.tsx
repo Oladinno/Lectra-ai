@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import * as SecureStore from 'expo-secure-store';
 import { router } from 'expo-router';
 import { useAuth as useClerkAuth, useUser as useClerkUser } from '@clerk/expo';
@@ -13,6 +13,7 @@ interface AuthContextType {
   token: string | null;
   user: User | null;
   loading: boolean;
+  getToken: () => Promise<string | null>;
   signIn: (token: string, user: User) => Promise<void>;
   signUp: (token: string, user: User) => Promise<void>;
   signOut: () => Promise<void>;
@@ -25,15 +26,63 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const { isSignedIn, getToken, signOut: clerkSignOut } = useClerkAuth();
+  const { isLoaded, isSignedIn, sessionId, getToken: getClerkToken, signOut: clerkSignOut } = useClerkAuth();
   const { user: clerkUser } = useClerkUser();
 
+  // Keep a ref to the latest getClerkToken to avoid stale closures
+  const getClerkTokenRef = useRef(getClerkToken);
+  getClerkTokenRef.current = getClerkToken;
+
+  const isSignedInRef = useRef(isSignedIn);
+  isSignedInRef.current = isSignedIn;
+
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
+
+  // On-demand fresh token retriever (handles Clerk ~60s token expiration dynamically)
+  const getFreshToken = useCallback(async (): Promise<string | null> => {
+    if (isSignedInRef.current) {
+      try {
+        const freshClerkToken = await getClerkTokenRef.current();
+        if (freshClerkToken) {
+          setToken(freshClerkToken);
+          return freshClerkToken;
+        }
+      } catch (err) {
+        console.error('Failed to get fresh Clerk token:', err);
+      }
+    }
+
+    if (tokenRef.current) {
+      return tokenRef.current;
+    }
+
+    try {
+      const stored = await SecureStore.getItemAsync('user_token');
+      if (stored) {
+        setToken(stored);
+        return stored;
+      }
+    } catch (err) {
+      console.error('Failed to get stored token:', err);
+    }
+
+    return null;
+  }, []);
+
   useEffect(() => {
+    // Wait until Clerk is fully initialized before resolving auth state
+    if (!isLoaded) {
+      return;
+    }
+
+    let isMounted = true;
+
     async function loadStoredAuth() {
       try {
         if (isSignedIn) {
-          const clerkToken = await getToken();
-          if (clerkToken) {
+          const clerkToken = await getClerkToken();
+          if (clerkToken && isMounted) {
             setToken(clerkToken);
             setUser({
               id: clerkUser?.id || '',
@@ -47,21 +96,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         const storedToken = await SecureStore.getItemAsync('user_token');
         const storedUser = await SecureStore.getItemAsync('user_profile');
-        if (storedToken && storedUser) {
+        if (storedToken && storedUser && isMounted) {
           setToken(storedToken);
           setUser(JSON.parse(storedUser));
-        } else {
+        } else if (isMounted) {
           setToken(null);
           setUser(null);
         }
       } catch (e) {
         console.error('Failed to load stored auth session:', e);
       } finally {
-        setLoading(false);
+        if (isMounted) {
+          setLoading(false);
+        }
       }
     }
+
     loadStoredAuth();
-  }, [isSignedIn, clerkUser]);
+
+    return () => {
+      isMounted = false;
+    };
+  }, [isLoaded, isSignedIn, sessionId, clerkUser]);
 
   const signIn = async (newToken: string, newUser: User) => {
     setToken(newToken);
@@ -76,7 +132,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async () => {
     if (isSignedIn) {
-      await clerkSignOut();
+      try {
+        await clerkSignOut();
+      } catch (e) {
+        console.error('Error signing out of Clerk:', e);
+      }
     }
     setToken(null);
     setUser(null);
@@ -86,7 +146,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ token, user, loading, signIn, signUp, signOut }}>
+    <AuthContext.Provider value={{ token, user, loading, getToken: getFreshToken, signIn, signUp, signOut }}>
       {children}
     </AuthContext.Provider>
   );

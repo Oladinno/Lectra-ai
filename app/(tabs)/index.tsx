@@ -23,7 +23,7 @@ export default function HomeScreen() {
   const C = Colors[colorScheme ?? 'light'];
   const insets = useSafeAreaInsets();
 
-  const { token, user } = useAuth();
+  const { token, getToken, user } = useAuth();
   const [lectures, setLectures] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
@@ -41,10 +41,11 @@ export default function HomeScreen() {
       let active = true;
 
       const fetchLectures = async () => {
-        if (!token) return;
+        const activeToken = await getToken();
+        if (!activeToken) return;
         try {
           const response = await fetch(`${API_BASE_URL}/api/lectures`, {
-            headers: { 'Authorization': `Bearer ${token}` }
+            headers: { 'Authorization': `Bearer ${activeToken}` }
           });
           if (response.ok) {
             const data = await response.json();
@@ -63,7 +64,7 @@ export default function HomeScreen() {
       return () => {
         active = false;
       };
-    }, [token])
+    }, [token, getToken])
   );
 
   const handlePressLecture = (item: any) => {

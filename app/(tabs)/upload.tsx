@@ -30,7 +30,7 @@ export default function UploadScreen() {
   const C = Colors[colorScheme ?? 'light'];
   const insets = useSafeAreaInsets();
 
-  const { token } = useAuth();
+  const { token, getToken } = useAuth();
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [fileName, setFileName] = useState('');
@@ -42,10 +42,11 @@ export default function UploadScreen() {
     useCallback(() => {
       let active = true;
       const fetchRecent = async () => {
-        if (!token) return;
+        const activeToken = await getToken();
+        if (!activeToken) return;
         try {
           const res = await fetch(`${API_BASE_URL}/api/lectures`, {
-            headers: { 'Authorization': `Bearer ${token}` }
+            headers: { 'Authorization': `Bearer ${activeToken}` }
           });
           if (res.ok) {
             const data = await res.json();
@@ -59,7 +60,7 @@ export default function UploadScreen() {
       };
       fetchRecent();
       return () => { active = false; };
-    }, [token])
+    }, [token, getToken])
   );
 
   const progressWidth = useSharedValue(0);
@@ -97,10 +98,12 @@ export default function UploadScreen() {
       const defaultTitle = file.name ? file.name.replace(/\.[^/.]+$/, "") : 'Untitled Lecture';
       formData.append('title', defaultTitle);
 
+      const activeToken = await getToken();
+
       const xhr = new XMLHttpRequest();
       xhr.open('POST', `${API_BASE_URL}/api/upload`);
-      if (token) {
-        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      if (activeToken) {
+        xhr.setRequestHeader('Authorization', `Bearer ${activeToken}`);
       }
       setActiveUploadXHR(xhr);
 
