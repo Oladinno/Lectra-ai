@@ -72,7 +72,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     // Wait until Clerk is fully initialized before resolving auth state
-    if (!isLoaded || (isSignedIn && !isUserLoaded)) {
+    if (!isLoaded) {
       return;
     }
 
