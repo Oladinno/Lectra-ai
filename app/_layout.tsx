@@ -8,6 +8,7 @@ import { useColorScheme } from '@/hooks/use-color-scheme';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { logError } from '@/utils/logger';
 import { AuthProvider, useAuth } from './context/auth';
+import { AppThemeProvider } from './context/theme';
 import { ClerkProvider, ClerkLoaded } from '@clerk/expo';
 import * as SecureStore from 'expo-secure-store';
 
@@ -117,7 +118,9 @@ export default function RootLayout() {
       <ClerkProvider tokenCache={tokenCache} publishableKey={publishableKey}>
         <ClerkLoaded>
           <AuthProvider>
-            <MainLayoutContent />
+            <AppThemeProvider>
+              <MainLayoutContent />
+            </AppThemeProvider>
           </AuthProvider>
         </ClerkLoaded>
       </ClerkProvider>

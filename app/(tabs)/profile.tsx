@@ -1,32 +1,34 @@
-import React, { useState, useCallback } from 'react';
+import { useAuth } from '@/app/context/auth';
+import { useTheme } from '@/app/context/theme';
+import { API_BASE_URL } from '@/constants/api';
+import { Colors } from '@/constants/theme';
+import { useColorScheme } from '@/hooks/use-color-scheme';
+import { logError } from '@/utils/logger';
+import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from 'expo-router';
+import React, { useCallback, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  Switch,
   ActivityIndicator,
   Alert,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TouchableOpacity,
+  View,
 } from 'react-native';
-import { Ionicons, MaterialIcons } from '@expo/vector-icons';
-import { useColorScheme } from '@/hooks/use-color-scheme';
-import { Colors } from '@/constants/theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useAuth } from '@/app/context/auth';
-import { useFocusEffect } from 'expo-router';
-import { API_BASE_URL } from '@/constants/api';
-import { logError } from '@/utils/logger';
 
 export default function ProfileScreen() {
   const colorScheme = useColorScheme();
   const C = Colors[colorScheme ?? 'light'];
   const insets = useSafeAreaInsets();
   const { user, token, getToken, signOut } = useAuth();
+  const { toggleTheme } = useTheme();
 
   const [lectures, setLectures] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [darkMode, setDarkMode] = useState(colorScheme === 'dark');
+  const darkMode = colorScheme === 'dark';
 
   useFocusEffect(
     useCallback(() => {
@@ -71,7 +73,7 @@ export default function ProfileScreen() {
   const settingsActions: Record<string, () => void> = {
     'Notifications': () => Alert.alert('Notifications', 'Notification settings coming soon.'),
     'Language': () => Alert.alert('Language', 'Language selection coming soon.'),
-    'Dark Mode': () => setDarkMode((prev) => !prev),
+    'Dark Mode': () => toggleTheme(),
     'Auto-Download Results': () => Alert.alert('Auto-Download', 'Auto-download settings coming soon.'),
     'Privacy Policy': () => Alert.alert('Privacy Policy', 'View our privacy policy at lectra-ai.com/privacy'),
     'Help & Support': () => Alert.alert('Help & Support', 'Contact us at support@lectra-ai.com'),
@@ -87,7 +89,7 @@ export default function ProfileScreen() {
         {/* Profile card */}
         <View style={[styles.profileCard, { backgroundColor: C.primary }]}>
           <View style={[styles.avatarCircle, { backgroundColor: C.secondary }]}>
-            <Ionicons name="person" size={36} color="#FFFFFF" />
+            <Ionicons name="person" size={36} color={C.onSecondary} />
           </View>
           <Text style={[styles.profileName, { color: C.onPrimary }]}>{user?.email?.split('@')[0] || 'Student'}</Text>
           <Text style={[styles.profileEmail, { color: C.onPrimaryContainer }]}>{user?.email || ''}</Text>

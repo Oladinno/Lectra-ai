@@ -1,7 +1,6 @@
-import { useColorScheme as useRNColorScheme } from 'react-native';
+import { useTheme } from '@/app/context/theme';
 
 export function useColorScheme(): 'light' | 'dark' {
-  const scheme = useRNColorScheme();
-  return scheme === 'dark' ? 'dark' : 'light';
+  const { colorScheme } = useTheme();
+  return colorScheme;
 }
-

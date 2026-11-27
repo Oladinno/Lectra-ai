@@ -1,31 +1,36 @@
-import React, { useState, useCallback } from 'react';
-import {
-  View,
-  Text,
-  ScrollView,
-  StyleSheet,
-  Pressable,
-  StatusBar,
-  Alert,
-  ActivityIndicator,
-} from 'react-native';
-import { Ionicons, MaterialIcons } from '@expo/vector-icons';
-import { useColorScheme } from '@/hooks/use-color-scheme';
-import { Colors } from '@/constants/theme';
-import { router, useFocusEffect } from 'expo-router';
-import { API_BASE_URL } from '@/constants/api';
-import { logError } from '@/utils/logger';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/app/context/auth';
+import { useTheme } from '@/app/context/theme';
+import { API_BASE_URL } from '@/constants/api';
+import { Colors } from '@/constants/theme';
+import { useColorScheme } from '@/hooks/use-color-scheme';
+import { logError } from '@/utils/logger';
+import { Ionicons, MaterialIcons } from '@expo/vector-icons';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Modal,
+  Pressable,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function HomeScreen() {
   const colorScheme = useColorScheme();
   const C = Colors[colorScheme ?? 'light'];
   const insets = useSafeAreaInsets();
 
-  const { token, getToken, user } = useAuth();
+  const { token, getToken, user, signOut } = useAuth();
+  const { toggleTheme } = useTheme();
   const [lectures, setLectures] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [menuVisible, setMenuVisible] = useState<boolean>(false);
 
   const completedLectures = lectures.filter((l: any) => l.status === 'completed');
   const totalFlashcards = completedLectures.reduce((sum: number, l: any) => sum + (l.flashcards?.length || 0), 0);
@@ -79,18 +84,115 @@ export default function HomeScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: C.background }]}>
-      <StatusBar barStyle="dark-content" backgroundColor={C.surface} />
+      <StatusBar barStyle={colorScheme === 'dark' ? 'light-content' : 'dark-content'} backgroundColor={C.surface} />
 
       {/* Top App Bar */}
       <View style={[styles.appBar, { backgroundColor: C.surface, paddingTop: insets.top + 16, height: 64 + insets.top + 16 }]}>
         <View style={styles.appBarLeft}>
-          <Ionicons name="menu" size={26} color={C.primary} />
+          <TouchableOpacity onPress={() => setMenuVisible(true)} hitSlop={10} accessibilityLabel="Open menu">
+            <Ionicons name="menu" size={26} color={C.primary} />
+          </TouchableOpacity>
           <Text style={[styles.appBarTitle, { color: C.primary }]}>LecVoice AI</Text>
         </View>
-        <View style={[styles.avatar, { backgroundColor: C.surfaceContainerHigh, borderColor: C.outlineVariant }]}>
-          <Ionicons name="person" size={20} color={C.onSurfaceVariant} />
-        </View>
+        <TouchableOpacity
+          onPress={() => router.push('/(tabs)/profile')}
+          style={[styles.avatar, { backgroundColor: C.surfaceContainerHigh, borderColor: C.outlineVariant }]}
+          accessibilityLabel="Open profile"
+        >
+          <Ionicons name="person" size={20} color={C.onSurface} />
+        </TouchableOpacity>
       </View>
+
+      {/* Hamburger Menu Modal */}
+      <Modal
+        visible={menuVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setMenuVisible(false)}
+      >
+        <Pressable style={styles.menuBackdrop} onPress={() => setMenuVisible(false)}>
+          <Pressable
+            style={[styles.menuDrawer, { backgroundColor: C.surfaceContainerLowest, paddingTop: insets.top + 20 }]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <View style={styles.menuHeader}>
+              <Text style={[styles.menuTitle, { color: C.primary }]}>LecVoice AI</Text>
+              <TouchableOpacity onPress={() => setMenuVisible(false)} hitSlop={10}>
+                <Ionicons name="close" size={24} color={C.onSurface} />
+              </TouchableOpacity>
+            </View>
+            {user?.email ? (
+              <Text style={[styles.menuEmail, { color: C.onSurfaceVariant }]} numberOfLines={1}>
+                {user.email}
+              </Text>
+            ) : null}
+
+            <View style={[styles.menuDivider, { backgroundColor: C.outlineVariant }]} />
+
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => {
+                setMenuVisible(false);
+                router.push('/(tabs)/record');
+              }}
+            >
+              <Ionicons name="mic-outline" size={22} color={C.primary} />
+              <Text style={[styles.menuItemText, { color: C.onSurface }]}>Record Lecture</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => {
+                setMenuVisible(false);
+                router.push('/(tabs)/upload');
+              }}
+            >
+              <Ionicons name="cloud-upload-outline" size={22} color={C.primary} />
+              <Text style={[styles.menuItemText, { color: C.onSurface }]}>Upload Audio</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => {
+                setMenuVisible(false);
+                router.push('/(tabs)/profile');
+              }}
+            >
+              <Ionicons name="person-outline" size={22} color={C.primary} />
+              <Text style={[styles.menuItemText, { color: C.onSurface }]}>Profile & Settings</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => {
+                toggleTheme();
+              }}
+            >
+              <Ionicons
+                name={colorScheme === 'dark' ? 'sunny-outline' : 'moon-outline'}
+                size={22}
+                color={C.primary}
+              />
+              <Text style={[styles.menuItemText, { color: C.onSurface }]}>
+                {colorScheme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              </Text>
+            </TouchableOpacity>
+
+            <View style={[styles.menuDivider, { backgroundColor: C.outlineVariant }]} />
+
+            <TouchableOpacity
+              style={styles.menuItem}
+              onPress={() => {
+                setMenuVisible(false);
+                signOut();
+              }}
+            >
+              <Ionicons name="log-out-outline" size={22} color={C.error} />
+              <Text style={[styles.menuItemText, { color: C.error }]}>Sign Out</Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       <ScrollView
         contentContainerStyle={styles.scrollContent}
@@ -313,5 +415,45 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.6,
     textTransform: 'uppercase',
+  },
+  menuBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    flexDirection: 'row',
+  },
+  menuDrawer: {
+    width: '78%',
+    maxWidth: 320,
+    height: '100%',
+    paddingHorizontal: 20,
+    paddingBottom: 32,
+  },
+  menuHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 6,
+  },
+  menuTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+  },
+  menuEmail: {
+    fontSize: 13,
+    marginBottom: 16,
+  },
+  menuDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginVertical: 12,
+  },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingVertical: 13,
+  },
+  menuItemText: {
+    fontSize: 16,
+    fontWeight: '500',
   },
 });

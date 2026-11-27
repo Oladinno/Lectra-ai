@@ -69,7 +69,7 @@ export default function TabLayout() {
           title: 'Upload',
           tabBarIcon: ({ color, focused }) => (
             <View style={[styles.uploadFab, { backgroundColor: C.secondary }]}>
-              <MaterialIcons name="add" size={28} color="#FFFFFF" />
+              <MaterialIcons name="add" size={28} color={C.onSecondary} />
             </View>
           ),
           tabBarLabel: () => null,
