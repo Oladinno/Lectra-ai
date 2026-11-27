@@ -1,36 +1,35 @@
-import React, { useState, useRef, useEffect } from 'react';
+import { useAuth } from '@/app/context/auth';
+import { API_BASE_URL } from '@/constants/api';
+import { Colors } from '@/constants/theme';
+import { useColorScheme } from '@/hooks/use-color-scheme';
+import { logError } from '@/utils/logger';
+import { Ionicons, MaterialIcons } from '@expo/vector-icons';
+import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as Print from 'expo-print';
+import { router, useLocalSearchParams } from 'expo-router';
+import * as Sharing from 'expo-sharing';
+import { useEffect, useState } from 'react';
 import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  Pressable,
-  Dimensions,
-  Share,
   ActivityIndicator,
-  TextInput,
   Alert,
-  Modal,
+  Dimensions,
+  Pressable,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View
 } from 'react-native';
 import Animated, {
-  useSharedValue,
-  useAnimatedStyle,
-  withTiming,
   interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
 } from 'react-native-reanimated';
-import { Ionicons, MaterialIcons } from '@expo/vector-icons';
-import { useColorScheme } from '@/hooks/use-color-scheme';
-import { Colors } from '@/constants/theme';
-import { router, useLocalSearchParams } from 'expo-router';
-import { API_BASE_URL } from '@/constants/api';
-import { logError } from '@/utils/logger';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useAuth } from '@/app/context/auth';
-import { useAudioPlayer, useAudioPlayerStatus, setAudioModeAsync } from 'expo-audio';
-import * as Print from 'expo-print';
-import * as Sharing from 'expo-sharing';
-import * as FileSystem from 'expo-file-system/legacy';
 
 const { width: SCREEN_W } = Dimensions.get('window');
 
@@ -205,6 +204,9 @@ export default function DetailScreen() {
   const [editMode, setEditMode] = useState(false);
   const [editTitle, setEditTitle] = useState('');
   const [saving, setSaving] = useState(false);
+  const [editingTranscript, setEditingTranscript] = useState(false);
+  const [draftTranscript, setDraftTranscript] = useState<{ time: string; text: string }[]>([]);
+  const [savingTranscript, setSavingTranscript] = useState(false);
 
   // Quiz score state
   const [quizAnswered, setQuizAnswered] = useState(0);
@@ -305,6 +307,33 @@ export default function DetailScreen() {
     }
   }
 
+  async function handleSaveTranscript() {
+    setSavingTranscript(true);
+    try {
+      const activeToken = await getToken();
+      const res = await fetch(`${API_BASE_URL}/api/lectures/${id}`, {
+        method: 'PUT',
+        headers: {
+          'Authorization': activeToken ? `Bearer ${activeToken}` : '',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ transcript: draftTranscript }),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        setLecture(updated);
+        setEditingTranscript(false);
+      } else {
+        Alert.alert('Error', 'Failed to save transcript.');
+      }
+    } catch (err) {
+      logError(err, 'DetailScreen/handleSaveTranscript');
+      Alert.alert('Error', 'Network error while saving transcript.');
+    } finally {
+      setSavingTranscript(false);
+    }
+  }
+
   // ── Delete lecture ──────────────────────────────────────────────────────────
   function handleDelete() {
     Alert.alert(
@@ -346,6 +375,9 @@ export default function DetailScreen() {
       `<h3>${sec.title}</h3><ul>${(sec.bullets || []).map((b: string) => `<li>${b}</li>`).join('')}</ul>`
     ).join('');
     const summaryHtml = (lecture.summary || []).map((p: string) => `<li>${p}</li>`).join('');
+    const transcriptHtml = (lecture.transcript || [])
+      .map((para: any) => `<p><strong>[${para.time || ''}]</strong> ${para.text || ''}</p>`)
+      .join('');
     const html = `
       <html><body style="font-family:Arial,sans-serif;padding:20px;max-width:800px;margin:auto">
         <h1>${lecture.title}</h1>
@@ -353,12 +385,17 @@ export default function DetailScreen() {
         <h2>Summary</h2><ul>${summaryHtml}</ul>
         <h2>Study Notes</h2>${notesHtml}
         <h2>Flashcards</h2>
-        ${(lecture.flashcards || []).map((fc: any, i: number) => `<p><strong>Q${i+1}. ${fc.q}</strong><br/>${fc.a}</p>`).join('')}
+        ${(lecture.flashcards || []).map((fc: any, i: number) => `<p><strong>Q${i + 1}. ${fc.q}</strong><br/>${fc.a}</p>`).join('')}
+        <h2>Transcript</h2>${transcriptHtml}
       </body></html>
     `;
     try {
-      const { uri } = await Print.printToFileAsync({ html });
-      await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: `${lecture.title} — LecVoice AI` });
+      const { base64 } = await Print.printToFileAsync({ html, base64: true });
+      if (!base64) throw new Error('PDF generation returned empty data.');
+      const filename = `${lecture.title.replace(/[^a-z0-9]/gi, '_')}_LecVoice_AI.pdf`;
+      const tempUri = `${FileSystem.cacheDirectory}${filename}`;
+      await FileSystem.writeAsStringAsync(tempUri, base64, { encoding: FileSystem.EncodingType.Base64 });
+      await Sharing.shareAsync(tempUri, { mimeType: 'application/pdf', dialogTitle: `${lecture.title} — LecVoice AI` });
     } catch (err) {
       logError(err, 'DetailScreen/exportPDF');
       Alert.alert('Export Error', 'Could not generate PDF.');
@@ -377,7 +414,9 @@ export default function DetailScreen() {
       '## Notes',
       ...(lecture.notes || []).flatMap((sec: any) => [`### ${sec.title}`, ...(sec.bullets || []).map((b: string) => `- ${b}`), '']),
       '## Flashcards',
-      ...(lecture.flashcards || []).map((fc: any, i: number) => `**Q${i+1}.** ${fc.q}\n**A:** ${fc.a}\n`),
+      ...(lecture.flashcards || []).map((fc: any, i: number) => `**Q${i + 1}.** ${fc.q}\n**A:** ${fc.a}\n`),
+      '## Transcript',
+      ...(lecture.transcript || []).map((para: any) => `**[${para.time || ''}]** ${para.text || ''}`),
     ].join('\n');
 
     const filename = `${lecture.title.replace(/[^a-z0-9]/gi, '_')}_LecVoice_AI.md`;
@@ -388,6 +427,34 @@ export default function DetailScreen() {
     } catch (err) {
       logError(err, 'DetailScreen/exportMarkdown');
       Alert.alert('Export Error', 'Could not export Markdown.');
+    }
+  }
+
+  async function exportTXT() {
+    if (!lecture) return;
+    const txt = [
+      lecture.title,
+      `${new Date(lecture.created_at).toLocaleDateString()} · ${lecture.duration || ''} · ${lecture.accuracy || ''}`,
+      '',
+      'SUMMARY',
+      ...(lecture.summary || []).map((p: string) => `- ${p}`),
+      '',
+      'STUDY NOTES',
+      ...(lecture.notes || []).flatMap((sec: any) => [`${sec.title}:`, ...(sec.bullets || []).map((b: string) => `  - ${b}`), '']),
+      'FLASHCARDS',
+      ...(lecture.flashcards || []).map((fc: any, i: number) => `Q${i + 1}: ${fc.q}\nA: ${fc.a}\n`),
+      'TRANSCRIPT',
+      ...(lecture.transcript || []).map((para: any) => `[${para.time || ''}] ${para.text || ''}`),
+    ].join('\n');
+
+    const filename = `${lecture.title.replace(/[^a-z0-9]/gi, '_')}_LecVoice_AI.txt`;
+    const tempUri = `${FileSystem.cacheDirectory}${filename}`;
+    try {
+      await FileSystem.writeAsStringAsync(tempUri, txt, { encoding: FileSystem.EncodingType.UTF8 });
+      await Sharing.shareAsync(tempUri, { mimeType: 'text/plain', dialogTitle: `${lecture.title} — Text` });
+    } catch (err) {
+      logError(err, 'DetailScreen/exportTXT');
+      Alert.alert('Export Error', 'Could not export TXT.');
     }
   }
 
@@ -411,8 +478,9 @@ export default function DetailScreen() {
       'Export Study Materials',
       'Choose an export format:',
       [
-        { text: 'PDF (Summary + Notes)', onPress: exportPDF },
+        { text: 'PDF (All Materials)', onPress: exportPDF },
         { text: 'Markdown (.md)', onPress: exportMarkdown },
+        { text: 'Plain Text (.txt)', onPress: exportTXT },
         { text: 'Anki Flashcards (.csv)', onPress: exportAnkiCSV },
         { text: 'Cancel', style: 'cancel' },
       ]
@@ -549,12 +617,68 @@ export default function DetailScreen() {
         {/* ── TRANSCRIPT ────────────────────────────────── */}
         {activeTab === 'transcript' && (
           <View style={styles.section}>
+            {transcriptData.length > 0 && (
+              <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginBottom: 14 }}>
+                {editingTranscript ? (
+                  <>
+                    <TouchableOpacity
+                      onPress={() => setEditingTranscript(false)}
+                      style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: C.outlineVariant }}>
+                      <Text style={{ color: C.onSurfaceVariant, fontWeight: '600', fontSize: 13 }}>Cancel</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={handleSaveTranscript}
+                      disabled={savingTranscript}
+                      style={{ paddingHorizontal: 14, paddingVertical: 8, borderRadius: 10, backgroundColor: C.secondary }}>
+                      {savingTranscript ? (
+                        <ActivityIndicator size="small" color="#fff" />
+                      ) : (
+                        <Text style={{ color: '#fff', fontWeight: '600', fontSize: 13 }}>Save</Text>
+                      )}
+                    </TouchableOpacity>
+                  </>
+                ) : (
+                  <TouchableOpacity
+                    onPress={() => {
+                      setDraftTranscript(transcriptData.map((p: any) => ({ time: p.time || '', text: p.text || '' })));
+                      setEditingTranscript(true);
+                    }}
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: C.outlineVariant }}>
+                    <Ionicons name="pencil-outline" size={14} color={C.secondary} />
+                    <Text style={{ color: C.secondary, fontWeight: '600', fontSize: 13 }}>Edit Transcript</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            )}
             {transcriptData.length === 0
               ? <Text style={{ color: C.onSurfaceVariant, textAlign: 'center', marginTop: 40 }}>No transcript available yet.</Text>
-              : transcriptData.map((para: any, i: number) => (
+              : (editingTranscript ? draftTranscript : transcriptData).map((para: any, i: number) => (
                 <View key={i} style={styles.transcriptPara}>
                   <Text style={[styles.timestamp, { color: C.secondary }]}>{para.time}</Text>
-                  <Text style={[styles.transcriptText, { color: C.onSurface }]}>{para.text}</Text>
+                  {editingTranscript ? (
+                    <TextInput
+                      style={[
+                        styles.transcriptText,
+                        {
+                          color: C.onSurface,
+                          borderWidth: 1,
+                          borderColor: C.outlineVariant,
+                          borderRadius: 10,
+                          padding: 10,
+                          backgroundColor: C.surfaceContainerLowest,
+                        },
+                      ]}
+                      multiline
+                      value={para.text}
+                      onChangeText={(val) => {
+                        const next = [...draftTranscript];
+                        next[i] = { ...next[i], text: val };
+                        setDraftTranscript(next);
+                      }}
+                    />
+                  ) : (
+                    <Text style={[styles.transcriptText, { color: C.onSurface }]}>{para.text}</Text>
+                  )}
                 </View>
               ))
             }
