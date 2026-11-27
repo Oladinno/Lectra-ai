@@ -1,7 +1,11 @@
 import ssl
-from sqlalchemy import create_engine, text
+import logging
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.exc import DisconnectionError
 from config import settings
+
+logger = logging.getLogger(__name__)
 
 # Create engine for Neon database using pure-python pg8000 driver
 db_url = settings.DATABASE_URL
@@ -22,15 +26,41 @@ ssl_context = ssl.create_default_context()
 engine = create_engine(
     db_url,
     connect_args={"ssl_context": ssl_context},
-    # pool_pre_ping tests each connection before use — automatically reconnects stale ones.
-    # This is essential for Neon (serverless Postgres) which closes idle connections quickly.
+    # pool_pre_ping sends a lightweight "SELECT 1" before every checkout.
+    # When Neon has already closed the TCP connection, pg8000 raises an
+    # InterfaceError; SQLAlchemy catches it, discards the stale connection,
+    # and opens a fresh one — all transparently.
     pool_pre_ping=True,
-    # Recycle connections after 5 minutes to prevent them going stale in the pool.
-    pool_recycle=300,
-    # Keep pool small for a serverless DB (Neon has limited concurrent connections).
-    pool_size=5,
-    max_overflow=2,
+    # Recycle connections every 2 minutes.  Neon's serverless proxy closes
+    # idle connections much faster than the original 5-minute setting, so
+    # connections were going stale between requests.
+    pool_recycle=120,
+    # Small pool for a serverless DB — Neon free tier limits concurrency.
+    pool_size=3,
+    max_overflow=1,
+    # Give up waiting for a connection after 30 s rather than hanging forever.
+    pool_timeout=30,
 )
+
+# ---------------------------------------------------------------------------
+# Pessimistic disconnect handling
+# ---------------------------------------------------------------------------
+# When pg8000 tries to send a termination packet on a socket that Neon has
+# already torn down, it raises pg8000.exceptions.InterfaceError("network
+# error") which wraps a BrokenPipeError.  The event below catches that at the
+# SQLAlchemy level, marks the connection as invalid so the pool discards it,
+# and suppresses the noisy traceback.
+# ---------------------------------------------------------------------------
+@event.listens_for(engine, "handle_error")
+def _handle_db_error(exception_context):
+    """Invalidate the connection on any network-level error so the pool
+    immediately discards it instead of returning a broken socket."""
+    exc = exception_context.original_exception
+    # pg8000 wraps BrokenPipeError as InterfaceError; treat it as a disconnect.
+    if "network error" in str(exc).lower() or isinstance(exc, BrokenPipeError):
+        logger.warning("Stale DB connection detected and invalidated: %s", exc)
+        exception_context.invalidate_pool_on_disconnect = True
+        raise DisconnectionError() from exc
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
