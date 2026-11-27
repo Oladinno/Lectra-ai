@@ -27,7 +27,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   const { isLoaded, isSignedIn, sessionId, getToken: getClerkToken, signOut: clerkSignOut } = useClerkAuth();
-  const { user: clerkUser } = useClerkUser();
+  const { user: clerkUser, isLoaded: isUserLoaded } = useClerkUser();
 
   // Keep a ref to the latest getClerkToken to avoid stale closures
   const getClerkTokenRef = useRef(getClerkToken);
@@ -72,7 +72,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     // Wait until Clerk is fully initialized before resolving auth state
-    if (!isLoaded) {
+    if (!isLoaded || (isSignedIn && !isUserLoaded)) {
       return;
     }
 
@@ -84,11 +84,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const clerkToken = await getClerkToken();
           if (clerkToken && isMounted) {
             setToken(clerkToken);
-            setUser({
-              id: clerkUser?.id || '',
-              email: clerkUser?.primaryEmailAddress?.emailAddress || '',
-              created_at: clerkUser?.createdAt ? new Date(clerkUser.createdAt).toISOString() : new Date().toISOString(),
-            });
+            if (clerkUser) {
+              setUser({
+                id: clerkUser.id || '',
+                email: clerkUser.primaryEmailAddress?.emailAddress || '',
+                created_at: clerkUser.createdAt ? new Date(clerkUser.createdAt).toISOString() : new Date().toISOString(),
+              });
+            }
             setLoading(false);
             return;
           }
@@ -117,7 +119,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       isMounted = false;
     };
-  }, [isLoaded, isSignedIn, sessionId, clerkUser]);
+  }, [isLoaded, isUserLoaded, isSignedIn, sessionId, clerkUser]);
 
   const signIn = async (newToken: string, newUser: User) => {
     setToken(newToken);

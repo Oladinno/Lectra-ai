@@ -55,6 +55,7 @@ export function GoogleSignInButton({ onError, disabled }: Props) {
         await setActive({ session: createdSessionId });
         // Retrieve fresh token now that session is active
         await getToken();
+        setLoading(false);
         router.replace('/(tabs)');
       } else {
         // OAuth flow requires additional steps (e.g. MFA / 2FA)
