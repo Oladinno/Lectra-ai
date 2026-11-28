@@ -73,6 +73,10 @@ def ensure_auth_schema():
         "ALTER TABLE users ALTER COLUMN hashed_password DROP NOT NULL",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS google_id VARCHAR",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider VARCHAR DEFAULT 'email'",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR DEFAULT 'student'",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE",
+        "ALTER TABLE lectures ADD COLUMN IF NOT EXISTS course_id VARCHAR",
+        "ALTER TABLE lectures ADD COLUMN IF NOT EXISTS recording_request_id VARCHAR",
     ]
     with engine.begin() as conn:
         for stmt in statements:

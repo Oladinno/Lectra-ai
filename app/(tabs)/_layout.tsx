@@ -76,6 +76,17 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
+        name="portal"
+        options={{
+          title: 'Portal',
+          tabBarIcon: ({ color, focused }) => (
+            <View style={focused ? [styles.activeChip, { backgroundColor: C.secondaryContainer + '33' }] : null}>
+              <Ionicons name={focused ? 'shield-checkmark' : 'shield-checkmark-outline'} size={24} color={color} />
+            </View>
+          ),
+        }}
+      />
+      <Tabs.Screen
         name="profile"
         options={{
           title: 'Profile',

@@ -18,9 +18,11 @@ import audio_processor
 import transcriber
 import ai_generator
 import auth
+import routers_rbac
 from logger import logger
 
 app = FastAPI(title="LecVoice AI Backend API")
+app.include_router(routers_rbac.router)
 
 # Configure CORS so the mobile app can connect
 app.add_middleware(
@@ -215,13 +217,41 @@ async def upload_lecture(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     title: str = Form("Untitled Lecture"),
+    course_id: Optional[str] = Form(None),
+    recording_request_id: Optional[str] = Form(None),
     db: Session = Depends(database.get_db),
-    current_user: models.User = Depends(auth.get_current_user)
+    current_user: models.User = Depends(auth.get_current_active_user)
 ):
     """
     Accepts audio file form upload. Uploads to Supabase, registers in Neon DB, 
     and launches background processing task.
     """
+    if course_id and current_user.role == "student":
+        course = db.query(models.Course).filter(models.Course.id == course_id).first()
+        if not course:
+            raise HTTPException(status_code=404, detail="Course not found")
+        if not course.allow_student_uploads:
+            raise HTTPException(status_code=403, detail="Student uploads are disabled for this course")
+        if course.default_consent_required:
+            req = None
+            if recording_request_id:
+                req = db.query(models.RecordingRequest).filter(
+                    models.RecordingRequest.id == recording_request_id,
+                    models.RecordingRequest.student_id == current_user.id,
+                    models.RecordingRequest.course_id == course_id,
+                    models.RecordingRequest.status == "approved",
+                ).first()
+            else:
+                req = db.query(models.RecordingRequest).filter(
+                    models.RecordingRequest.student_id == current_user.id,
+                    models.RecordingRequest.course_id == course_id,
+                    models.RecordingRequest.status == "approved",
+                ).first()
+            if not req:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Approved lecturer consent is required before uploading to this course",
+                )
     # Create a local temporary copy of the file for duration parsing and chunking
     temp_dir = tempfile.gettempdir()
     temp_file_path = os.path.join(temp_dir, f"upload_{uuid.uuid4().hex}_{file.filename}")

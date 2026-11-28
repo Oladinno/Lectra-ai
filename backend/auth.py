@@ -239,3 +239,49 @@ def get_current_user(
 
     return user
 
+
+def get_current_active_user(
+    current_user: models.User = Depends(get_current_user),
+) -> models.User:
+    """Ensure the authenticated user account is active."""
+    if not getattr(current_user, "is_active", True):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is deactivated. Contact an administrator.",
+        )
+    return current_user
+
+
+def require_role(*allowed_roles: str):
+    """Dependency factory enforcing that the current active user has one of allowed_roles."""
+    def _role_checker(
+        current_user: models.User = Depends(get_current_active_user),
+    ) -> models.User:
+        if current_user.role not in allowed_roles:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Insufficient permissions. Required role: {', '.join(allowed_roles)}.",
+            )
+        return current_user
+    return _role_checker
+
+
+def log_activity(
+    db: Session,
+    actor_id: Optional[str],
+    action: str,
+    target_type: str,
+    target_id: Optional[str] = None,
+    metadata: Optional[dict[str, Any]] = None,
+) -> None:
+    """Record an audit log entry for system activity monitoring."""
+    entry = models.AuditLog(
+        actor_id=actor_id,
+        action=action,
+        target_type=target_type,
+        target_id=target_id,
+        metadata_json=metadata,
+    )
+    db.add(entry)
+    db.commit()
+
