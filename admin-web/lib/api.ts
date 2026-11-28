@@ -1,4 +1,4 @@
-import type { AuditLog, Course, TokenResponse, UserProfile, UserRole } from "./types";
+import type { AuditLog, Course, RecordingRequest, TokenResponse, UserProfile, UserRole } from "./types";
 
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || "https://lectra-ai-production-445b.up.railway.app";
@@ -75,6 +75,7 @@ export const adminApi = {
       code: string;
       title: string;
       description?: string;
+      academic_term?: string;
       lecturer_id?: string;
       allow_student_uploads: boolean;
       default_consent_required: boolean;
@@ -87,11 +88,33 @@ export const adminApi = {
   updateCourse: (
     token: string,
     courseId: string,
-    body: { lecturer_id?: string | null; title?: string },
+    body: { lecturer_id?: string | null; title?: string; academic_term?: string | null; allow_student_uploads?: boolean; default_consent_required?: boolean },
   ) =>
     api<Course>(`/admin/courses/${courseId}`, token, {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
-  auditLogs: (token: string) => api<AuditLog[]>("/admin/audit-logs?limit=40", token),
+  auditLogs: (token: string, action?: string) =>
+    api<AuditLog[]>(`/admin/audit-logs?limit=100${action ? `&action=${encodeURIComponent(action)}` : ""}`, token),
+
+  // Consent management (admin can act on all requests)
+  consentRequests: (token: string, status?: string) =>
+    api<RecordingRequest[]>(`/lecturer/consent-requests${status ? `?status=${status}` : ""}`, token),
+  approveConsent: (token: string, requestId: string) =>
+    api<RecordingRequest>(`/lecturer/consent-requests/${requestId}/approve`, token, { method: "POST" }),
+  rejectConsent: (token: string, requestId: string, rejection_reason?: string) =>
+    api<RecordingRequest>(`/lecturer/consent-requests/${requestId}/reject`, token, {
+      method: "POST",
+      body: JSON.stringify({ rejection_reason }),
+    }),
+  revokeConsent: (token: string, requestId: string) =>
+    api<RecordingRequest>(`/lecturer/consent-requests/${requestId}/revoke`, token, { method: "POST" }),
+
+  // System config
+  getConfig: (token: string) => api<Record<string, string>>("/admin/config", token),
+  updateConfig: (token: string, configs: Record<string, string>) =>
+    api<{ message: string }>("/admin/config", token, {
+      method: "PUT",
+      body: JSON.stringify({ configs }),
+    }),
 };
