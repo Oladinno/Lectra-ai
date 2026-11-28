@@ -232,6 +232,9 @@ class RecordingRequestResponse(BaseModel):
     reviewed_at: Optional[datetime] = None
     rejection_reason: Optional[str] = None
     created_at: datetime
+    student_email: Optional[str] = None
+    course_code: Optional[str] = None
+    course_title: Optional[str] = None
 
 class RoleUpdate(BaseModel):
     role: str
@@ -266,3 +269,36 @@ class CourseMaterialResponse(BaseModel):
     file_url: str
     material_type: str
     created_at: datetime
+
+class PortalField(BaseModel):
+    name: str
+    label: str
+    placeholder: Optional[str] = None
+    required: bool = True
+
+class PortalAction(BaseModel):
+    id: str
+    label: str
+    method: str
+    path: str
+    body: Optional[dict[str, Any]] = None
+    style: str = "primary"
+    form: Optional[List[PortalField]] = None
+
+class PortalCard(BaseModel):
+    id: str
+    title: str
+    lines: List[str] = []
+    actions: List[PortalAction] = []
+
+class PortalSection(BaseModel):
+    id: str
+    title: str
+    empty: Optional[str] = None
+    cards: List[PortalCard] = []
+
+class PortalScreen(BaseModel):
+    role: str
+    title: str
+    subtitle: str
+    sections: List[PortalSection]

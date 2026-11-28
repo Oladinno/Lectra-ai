@@ -227,6 +227,7 @@ async def upload_lecture(
     Accepts audio file form upload. Uploads to Supabase, registers in Neon DB, 
     and launches background processing task.
     """
+    linked_request_id = recording_request_id
     if course_id and current_user.role == "student":
         course = db.query(models.Course).filter(models.Course.id == course_id).first()
         if not course:
@@ -253,6 +254,7 @@ async def upload_lecture(
                     status_code=403,
                     detail="Approved lecturer consent is required before uploading to this course",
                 )
+            linked_request_id = req.id
     # Create a local temporary copy of the file for duration parsing and chunking
     temp_dir = tempfile.gettempdir()
     temp_file_path = os.path.join(temp_dir, f"upload_{uuid.uuid4().hex}_{file.filename}")
@@ -282,7 +284,9 @@ async def upload_lecture(
         title=title,
         audio_url=audio_url,
         status="pending",
-        user_id=current_user.id
+        user_id=current_user.id,
+        course_id=course_id,
+        recording_request_id=linked_request_id,
     )
     db.add(lecture)
     db.commit()

@@ -24,6 +24,7 @@ import { API_BASE_URL } from '@/constants/api';
 import { logError } from '@/utils/logger';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/app/context/auth';
+import { CourseTarget, CourseTargetPicker } from '@/components/course-target-picker';
 
 export default function UploadScreen() {
   const colorScheme = useColorScheme();
@@ -31,6 +32,7 @@ export default function UploadScreen() {
   const insets = useSafeAreaInsets();
 
   const { token, getToken } = useAuth();
+  const [courseTarget, setCourseTarget] = useState<CourseTarget | null>(null);
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [fileName, setFileName] = useState('');
@@ -97,6 +99,12 @@ export default function UploadScreen() {
 
       const defaultTitle = file.name ? file.name.replace(/\.[^/.]+$/, "") : 'Untitled Lecture';
       formData.append('title', defaultTitle);
+      if (courseTarget) {
+        formData.append('course_id', courseTarget.courseId);
+        if (courseTarget.requestId) {
+          formData.append('recording_request_id', courseTarget.requestId);
+        }
+      }
 
       const activeToken = await getToken();
 
@@ -165,6 +173,15 @@ export default function UploadScreen() {
         <Text style={[styles.heroSub, { color: C.onSurfaceVariant }]}>
           Transform your audio recordings into structured academic insights.
         </Text>
+        <CourseTargetPicker
+          getToken={getToken}
+          value={courseTarget}
+          onChange={setCourseTarget}
+          color={C.onSurface}
+          muted={C.onSurfaceVariant}
+          accent={C.secondary}
+          surface={C.surfaceContainerHigh}
+        />
 
         {/* Drop Zone */}
         <TouchableOpacity

@@ -19,6 +19,7 @@ import { API_BASE_URL } from '@/constants/api';
 import { logError } from '@/utils/logger';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/app/context/auth';
+import { CourseTarget, CourseTargetPicker } from '@/components/course-target-picker';
 
 type RecordingState = 'idle' | 'recording' | 'paused';
 
@@ -34,6 +35,7 @@ export default function RecordScreen() {
   const insets = useSafeAreaInsets();
 
   const { token, getToken } = useAuth();
+  const [courseTarget, setCourseTarget] = useState<CourseTarget | null>(null);
   const [state, setState] = useState<RecordingState>('idle');
   const [elapsed, setElapsed] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -185,6 +187,12 @@ export default function RecordScreen() {
           type: 'audio/x-m4a',
         } as any);
         formData.append('title', defaultTitle);
+        if (courseTarget) {
+          formData.append('course_id', courseTarget.courseId);
+          if (courseTarget.requestId) {
+            formData.append('recording_request_id', courseTarget.requestId);
+          }
+        }
 
         xhr.send(formData);
       });
@@ -218,6 +226,15 @@ export default function RecordScreen() {
       </View>
 
       <View style={styles.centreContainer}>
+        <CourseTargetPicker
+          getToken={getToken}
+          value={courseTarget}
+          onChange={setCourseTarget}
+          color={C.onSurface}
+          muted={C.onSurfaceVariant}
+          accent={C.secondary}
+          surface={C.surfaceContainerHigh}
+        />
         {/* Pulsing rings */}
         <View style={styles.orbContainer}>
           <Animated.View

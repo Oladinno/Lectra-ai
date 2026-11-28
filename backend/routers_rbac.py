@@ -12,6 +12,19 @@ router = APIRouter()
 VALID_ROLES = {"student", "lecturer", "admin"}
 
 
+def _present_request(db: Session, req: models.RecordingRequest) -> models.RecordingRequestResponse:
+    course = db.query(models.Course).filter(models.Course.id == req.course_id).first()
+    student = db.query(models.User).filter(models.User.id == req.student_id).first()
+    payload = models.RecordingRequestResponse.model_validate(req)
+    return payload.model_copy(
+        update={
+            "student_email": student.email if student else None,
+            "course_code": course.code if course else None,
+            "course_title": course.title if course else None,
+        }
+    )
+
+
 @router.get("/me", response_model=models.UserResponse)
 def get_me(current_user: models.User = Depends(auth.get_current_active_user)):
     """Return the authenticated user's profile including role and active status."""
@@ -61,6 +74,21 @@ def join_course(
     return {"message": "Enrolled successfully", "enrollment_id": enrollment.id}
 
 
+@router.get("/enrollments/my", response_model=List[models.CourseResponse])
+def list_my_enrollments(
+    db: Session = Depends(database.get_db),
+    current_user: models.User = Depends(auth.get_current_active_user),
+):
+    """Courses the current user has joined."""
+    return (
+        db.query(models.Course)
+        .join(models.CourseEnrollment, models.CourseEnrollment.course_id == models.Course.id)
+        .filter(models.CourseEnrollment.student_id == current_user.id)
+        .order_by(models.Course.code.asc())
+        .all()
+    )
+
+
 @router.post("/consent-requests", response_model=models.RecordingRequestResponse, status_code=status.HTTP_201_CREATED)
 def create_consent_request(
     payload: models.RecordingRequestCreate,
@@ -83,6 +111,18 @@ def create_consent_request(
     if not enrolled and current_user.role != "admin":
         raise HTTPException(status_code=403, detail="You must join the course before requesting recording permission")
 
+    pending = (
+        db.query(models.RecordingRequest)
+        .filter(
+            models.RecordingRequest.course_id == payload.course_id,
+            models.RecordingRequest.student_id == current_user.id,
+            models.RecordingRequest.status == "pending",
+        )
+        .first()
+    )
+    if pending:
+        raise HTTPException(status_code=409, detail="You already have a pending request for this course")
+
     req = models.RecordingRequest(
         course_id=payload.course_id,
         student_id=current_user.id,
@@ -96,7 +136,7 @@ def create_consent_request(
     db.commit()
     db.refresh(req)
     auth.log_activity(db, current_user.id, "CONSENT_REQUESTED", "recording_request", req.id, {"course_id": payload.course_id})
-    return req
+    return _present_request(db, req)
 
 
 @router.get("/consent-requests/my", response_model=List[models.RecordingRequestResponse])
@@ -105,12 +145,13 @@ def list_my_consent_requests(
     current_user: models.User = Depends(auth.get_current_active_user),
 ):
     """List recording requests submitted by the current user."""
-    return (
+    rows = (
         db.query(models.RecordingRequest)
         .filter(models.RecordingRequest.student_id == current_user.id)
         .order_by(models.RecordingRequest.created_at.desc())
         .all()
     )
+    return [_present_request(db, row) for row in rows]
 
 
 # ---------------------------------------------------------------------------
@@ -166,10 +207,13 @@ def list_lecturer_consent_requests(
         course_ids = [
             c.id for c in db.query(models.Course.id).filter(models.Course.lecturer_id == current_user.id).all()
         ]
+        if not course_ids:
+            return []
         query = query.filter(models.RecordingRequest.course_id.in_(course_ids))
     if status_filter:
         query = query.filter(models.RecordingRequest.status == status_filter)
-    return query.order_by(models.RecordingRequest.created_at.desc()).all()
+    rows = query.order_by(models.RecordingRequest.created_at.desc()).all()
+    return [_present_request(db, row) for row in rows]
 
 
 def _review_request(
@@ -198,7 +242,7 @@ def _review_request(
     db.commit()
     db.refresh(req)
     auth.log_activity(db, current_user.id, f"CONSENT_{new_status.upper()}", "recording_request", req.id)
-    return req
+    return _present_request(db, req)
 
 
 @router.post("/lecturer/consent-requests/{request_id}/approve", response_model=models.RecordingRequestResponse)
@@ -425,3 +469,281 @@ def admin_update_config(
     db.commit()
     auth.log_activity(db, current_user.id, "SYSTEM_CONFIG_UPDATED", "system_config", None, {"keys": list(payload.configs.keys())})
     return {"message": "Configuration updated", "configs": payload.configs}
+
+
+def _latest_requests_by_course(rows: List[models.RecordingRequest]) -> dict[str, models.RecordingRequest]:
+    latest: dict[str, models.RecordingRequest] = {}
+    for row in rows:
+        latest.setdefault(row.course_id, row)
+    return latest
+
+
+def _student_portal(db: Session, user: models.User) -> models.PortalScreen:
+    courses = db.query(models.Course).order_by(models.Course.code.asc()).all()
+    enrolled_ids = {
+        row[0]
+        for row in db.query(models.CourseEnrollment.course_id)
+        .filter(models.CourseEnrollment.student_id == user.id)
+        .all()
+    }
+    requests = (
+        db.query(models.RecordingRequest)
+        .filter(models.RecordingRequest.student_id == user.id)
+        .order_by(models.RecordingRequest.created_at.desc())
+        .all()
+    )
+    latest = _latest_requests_by_course(requests)
+
+    my_cards: List[models.PortalCard] = []
+    for course in courses:
+        if course.id not in enrolled_ids:
+            continue
+        current = latest.get(course.id)
+        lines: List[str] = []
+        actions: List[models.PortalAction] = []
+        if course.default_consent_required:
+            lines.append("Recording needs lecturer approval")
+        elif course.allow_student_uploads:
+            lines.append("You can record this course without a separate request")
+        else:
+            lines.append("Student uploads are turned off for this course")
+        if current:
+            lines.append(f"{current.title}: {current.status.upper()}")
+            if current.rejection_reason:
+                lines.append(current.rejection_reason)
+        can_request = (
+            course.default_consent_required
+            and course.allow_student_uploads
+            and (current is None or current.status in {"rejected", "revoked"})
+        )
+        if current and current.status == "approved":
+            lines.append("Approved. Attach this course when you record or upload.")
+        if current and current.status == "pending":
+            lines.append("Waiting for your lecturer")
+        if can_request:
+            actions.append(
+                models.PortalAction(
+                    id=f"request-{course.id}",
+                    label="Request permission" if current is None else "Request again",
+                    method="POST",
+                    path="/consent-requests",
+                    body={"course_id": course.id},
+                    form=[
+                        models.PortalField(name="title", label="Session title", placeholder="Week 3 lecture"),
+                        models.PortalField(name="reason", label="Reason", placeholder="Optional", required=False),
+                    ],
+                )
+            )
+        my_cards.append(
+            models.PortalCard(
+                id=course.id,
+                title=f"{course.code} — {course.title}",
+                lines=lines,
+                actions=actions,
+            )
+        )
+
+    join_cards: List[models.PortalCard] = []
+    for course in courses:
+        if course.id in enrolled_ids:
+            continue
+        join_cards.append(
+            models.PortalCard(
+                id=course.id,
+                title=f"{course.code} — {course.title}",
+                lines=[course.description] if course.description else ["Open to enrolled students"],
+                actions=[
+                    models.PortalAction(
+                        id=f"join-{course.id}",
+                        label="Join course",
+                        method="POST",
+                        path=f"/courses/{course.id}/join",
+                    )
+                ],
+            )
+        )
+
+    return models.PortalScreen(
+        role="student",
+        title="Courses & consent",
+        subtitle=user.email,
+        sections=[
+            models.PortalSection(
+                id="mine",
+                title="My courses",
+                empty="Join a course before you ask to record it.",
+                cards=my_cards,
+            ),
+            models.PortalSection(
+                id="discover",
+                title="Find a course",
+                empty="No other courses are open right now.",
+                cards=join_cards,
+            ),
+        ],
+    )
+
+
+def _lecturer_portal(db: Session, user: models.User) -> models.PortalScreen:
+    courses = (
+        db.query(models.Course)
+        .filter(models.Course.lecturer_id == user.id)
+        .order_by(models.Course.code.asc())
+        .all()
+    )
+    course_ids = [course.id for course in courses]
+    requests = []
+    if course_ids:
+        requests = (
+            db.query(models.RecordingRequest)
+            .filter(models.RecordingRequest.course_id.in_(course_ids))
+            .order_by(models.RecordingRequest.created_at.desc())
+            .all()
+        )
+    requests.sort(key=lambda row: {"pending": 0, "approved": 1, "rejected": 2, "revoked": 3}.get(row.status, 4))
+
+    course_cards = []
+    for course in courses:
+        course_cards.append(
+            models.PortalCard(
+                id=course.id,
+                title=f"{course.code} — {course.title}",
+                lines=[
+                    f"Student uploads: {'on' if course.allow_student_uploads else 'off'}",
+                    f"Consent: {'required' if course.default_consent_required else 'optional'}",
+                ],
+                actions=[
+                    models.PortalAction(
+                        id=f"uploads-{course.id}",
+                        label="Turn uploads off" if course.allow_student_uploads else "Allow uploads",
+                        method="PATCH",
+                        path=f"/lecturer/courses/{course.id}/consent-settings",
+                        body={"allow_student_uploads": not course.allow_student_uploads},
+                        style="neutral",
+                    ),
+                    models.PortalAction(
+                        id=f"consent-{course.id}",
+                        label="Make consent optional" if course.default_consent_required else "Require consent",
+                        method="PATCH",
+                        path=f"/lecturer/courses/{course.id}/consent-settings",
+                        body={"default_consent_required": not course.default_consent_required},
+                        style="neutral",
+                    ),
+                ],
+            )
+        )
+
+    request_cards = []
+    for req in requests:
+        presented = _present_request(db, req)
+        lines = [
+            presented.student_email or "Student",
+            f"Status: {presented.status.upper()}",
+        ]
+        if presented.reason:
+            lines.append(presented.reason)
+        if presented.rejection_reason:
+            lines.append(presented.rejection_reason)
+        actions = []
+        if req.status == "pending":
+            actions.extend(
+                [
+                    models.PortalAction(
+                        id=f"approve-{req.id}",
+                        label="Approve",
+                        method="POST",
+                        path=f"/lecturer/consent-requests/{req.id}/approve",
+                        style="primary",
+                    ),
+                    models.PortalAction(
+                        id=f"reject-{req.id}",
+                        label="Reject",
+                        method="POST",
+                        path=f"/lecturer/consent-requests/{req.id}/reject",
+                        style="danger",
+                        form=[
+                            models.PortalField(
+                                name="rejection_reason",
+                                label="Reason",
+                                placeholder="Optional note for the student",
+                                required=False,
+                            )
+                        ],
+                    ),
+                ]
+            )
+        elif req.status == "approved":
+            actions.append(
+                models.PortalAction(
+                    id=f"revoke-{req.id}",
+                    label="Revoke",
+                    method="POST",
+                    path=f"/lecturer/consent-requests/{req.id}/revoke",
+                    style="warning",
+                )
+            )
+        request_cards.append(
+            models.PortalCard(
+                id=req.id,
+                title=f"{presented.course_code or 'Course'} — {presented.title}",
+                lines=lines,
+                actions=actions,
+            )
+        )
+
+    return models.PortalScreen(
+        role="lecturer",
+        title="Lecturer studio",
+        subtitle=user.email,
+        sections=[
+            models.PortalSection(
+                id="courses",
+                title="My courses",
+                empty="An administrator has not assigned a course to you yet.",
+                cards=course_cards,
+            ),
+            models.PortalSection(
+                id="inbox",
+                title="Consent inbox",
+                empty="No recording requests yet.",
+                cards=request_cards,
+            ),
+        ],
+    )
+
+
+def _admin_portal(user: models.User) -> models.PortalScreen:
+    return models.PortalScreen(
+        role="admin",
+        title="Admin",
+        subtitle=user.email,
+        sections=[
+            models.PortalSection(
+                id="web",
+                title="Web portal",
+                cards=[
+                    models.PortalCard(
+                        id="web-admin",
+                        title="Manage people and courses on the web",
+                        lines=[
+                            "User roles, course assignment, and the audit log live in the admin website.",
+                            "Students and lecturers use this mobile Portal for joining courses and consent.",
+                        ],
+                    )
+                ],
+            )
+        ],
+    )
+
+
+@router.get("/portal", response_model=models.PortalScreen)
+def get_portal_screen(
+    db: Session = Depends(database.get_db),
+    current_user: models.User = Depends(auth.get_current_active_user),
+):
+    """Role-specific screen. The app renders this payload and does not decide who can join or approve."""
+    if current_user.role == "lecturer":
+        return _lecturer_portal(db, current_user)
+    if current_user.role == "admin":
+        return _admin_portal(current_user)
+    return _student_portal(db, current_user)

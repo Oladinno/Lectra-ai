@@ -36,6 +36,44 @@ export interface RecordingRequest {
   created_at: string;
 }
 
+export interface PortalField {
+  name: string;
+  label: string;
+  placeholder?: string | null;
+  required: boolean;
+}
+
+export interface PortalAction {
+  id: string;
+  label: string;
+  method: string;
+  path: string;
+  body?: Record<string, unknown> | null;
+  style: string;
+  form?: PortalField[] | null;
+}
+
+export interface PortalCard {
+  id: string;
+  title: string;
+  lines: string[];
+  actions: PortalAction[];
+}
+
+export interface PortalSection {
+  id: string;
+  title: string;
+  empty?: string | null;
+  cards: PortalCard[];
+}
+
+export interface PortalScreen {
+  role: UserRole;
+  title: string;
+  subtitle: string;
+  sections: PortalSection[];
+}
+
 export interface AuditLog {
   id: string;
   actor_id?: string | null;
@@ -65,6 +103,19 @@ async function apiFetch<T>(path: string, token: string, options: RequestInit = {
 
 export const rbacApi = {
   getMe: (token: string) => apiFetch<UserProfile>('/me', token),
+  portal: (token: string) => apiFetch<PortalScreen>('/portal', token),
+  perform: (token: string, action: PortalAction, fields: Record<string, string> = {}) => {
+    const body = { ...(action.body || {}) };
+    for (const [key, value] of Object.entries(fields)) {
+      if (value.trim()) body[key] = value.trim();
+    }
+    const hasBody = Object.keys(body).length > 0;
+    return apiFetch<unknown>(action.path, token, {
+      method: action.method,
+      body: hasBody ? JSON.stringify(body) : undefined,
+    });
+  },
+  myEnrollments: (token: string) => apiFetch<Course[]>('/enrollments/my', token),
 
   // Student
   listCourses: (token: string) => apiFetch<Course[]>('/courses', token),
