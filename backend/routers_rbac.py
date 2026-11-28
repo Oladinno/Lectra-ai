@@ -170,6 +170,282 @@ def list_lecturer_courses(
     return query.order_by(models.Course.code.asc()).all()
 
 
+def _owned_course(db: Session, course_id: str, current_user: models.User) -> models.Course:
+    course = db.query(models.Course).filter(models.Course.id == course_id).first()
+    if not course:
+        raise HTTPException(status_code=404, detail="Course not found")
+    if current_user.role != "admin" and course.lecturer_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Not assigned to this course")
+    return course
+
+
+@router.post("/lecturer/courses", response_model=models.CourseResponse, status_code=status.HTTP_201_CREATED)
+def lecturer_create_course(
+    payload: models.CourseCreate,
+    db: Session = Depends(database.get_db),
+    current_user: models.User = Depends(auth.require_role("lecturer", "admin")),
+):
+    """Create a course owned by the current lecturer."""
+    existing = db.query(models.Course).filter(models.Course.code == payload.code).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="Course code already exists")
+    lecturer_id = current_user.id if current_user.role == "lecturer" else (payload.lecturer_id or current_user.id)
+    course = models.Course(
+        code=payload.code.strip(),
+        title=payload.title.strip(),
+        description=payload.description,
+        academic_term=payload.academic_term,
+        lecturer_id=lecturer_id,
+        allow_student_uploads=payload.allow_student_uploads,
+        default_consent_required=payload.default_consent_required,
+    )
+    db.add(course)
+    db.commit()
+    db.refresh(course)
+    auth.log_activity(db, current_user.id, "COURSE_CREATED", "course", course.id, {"code": course.code})
+    return course
+
+
+@router.patch("/lecturer/courses/{course_id}", response_model=models.CourseResponse)
+def lecturer_update_course(
+    course_id: str,
+    payload: models.CourseUpdate,
+    db: Session = Depends(database.get_db),
+    current_user: models.User = Depends(auth.require_role("lecturer", "admin")),
+):
+    course = _owned_course(db, course_id, current_user)
+    fields_set = payload.model_fields_set
+    for field in ("title", "description", "academic_term", "allow_student_uploads", "default_consent_required"):
+        if field in fields_set and getattr(payload, field) is not None:
+            setattr(course, field, getattr(payload, field))
+    db.commit()
+    db.refresh(course)
+    auth.log_activity(db, current_user.id, "COURSE_UPDATED", "course", course_id)
+    return course
+
+
+@router.post("/lecturer/courses/{course_id}/enrollments", status_code=status.HTTP_201_CREATED)
+def lecturer_enroll_student(
+    course_id: str,
+    payload: models.EnrollmentByEmail,
+    db: Session = Depends(database.get_db),
+    current_user: models.User = Depends(auth.require_role("lecturer", "admin")),
+):
+    course = _owned_course(db, course_id, current_user)
+    email = payload.email.strip().lower()
+    student = db.query(models.User).filter(models.User.email == email).first()
+    if not student or student.role != "student":
+        raise HTTPException(status_code=404, detail="No student account with that email")
+    existing = (
+        db.query(models.CourseEnrollment)
+        .filter(
+            models.CourseEnrollment.course_id == course.id,
+            models.CourseEnrollment.student_id == student.id,
+        )
+        .first()
+    )
+    if existing:
+        return {"message": "Already enrolled", "enrollment_id": existing.id}
+    enrollment = models.CourseEnrollment(course_id=course.id, student_id=student.id)
+    db.add(enrollment)
+    db.commit()
+    db.refresh(enrollment)
+    auth.log_activity(db, current_user.id, "STUDENT_ENROLLED", "course", course.id, {"student_id": student.id})
+    return {"message": "Enrolled successfully", "enrollment_id": enrollment.id}
+
+
+@router.delete("/lecturer/courses/{course_id}/enrollments/{student_id}")
+def lecturer_remove_enrollment(
+    course_id: str,
+    student_id: str,
+    db: Session = Depends(database.get_db),
+    current_user: models.User = Depends(auth.require_role("lecturer", "admin")),
+):
+    course = _owned_course(db, course_id, current_user)
+    enrollment = (
+        db.query(models.CourseEnrollment)
+        .filter(
+            models.CourseEnrollment.course_id == course.id,
+            models.CourseEnrollment.student_id == student_id,
+        )
+        .first()
+    )
+    if not enrollment:
+        raise HTTPException(status_code=404, detail="Enrollment not found")
+    db.delete(enrollment)
+    db.commit()
+    auth.log_activity(db, current_user.id, "STUDENT_REMOVED", "course", course.id, {"student_id": student_id})
+    return {"message": "Enrollment removed"}
+
+
+@router.put("/lecturer/courses/{course_id}/recording-policy", response_model=models.CourseResponse)
+def update_recording_policy(
+    course_id: str,
+    payload: models.RecordingPolicyUpdate,
+    db: Session = Depends(database.get_db),
+    current_user: models.User = Depends(auth.require_role("lecturer", "admin")),
+):
+    course = _owned_course(db, course_id, current_user)
+    course.recording_enabled = payload.recording_enabled
+    course.recording_conditions = payload.recording_conditions
+    course.recording_expires_at = payload.recording_expires_at
+    if payload.recording_enabled:
+        course.recording_revoked_at = None
+        action = "COURSE_RECORDING_GRANTED"
+    else:
+        course.recording_revoked_at = datetime.utcnow()
+        action = "COURSE_RECORDING_REVOKED"
+    db.commit()
+    db.refresh(course)
+    auth.log_activity(
+        db,
+        current_user.id,
+        action,
+        "course",
+        course.id,
+        {"recording_enabled": payload.recording_enabled, "conditions": payload.recording_conditions},
+    )
+    return course
+
+
+VALID_OVERRIDES = {"inherit", "allow", "deny"}
+
+
+@router.get("/lecturer/courses/{course_id}/sessions", response_model=List[models.LectureSessionResponse])
+def list_lecturer_sessions(
+    course_id: str,
+    db: Session = Depends(database.get_db),
+    current_user: models.User = Depends(auth.require_role("lecturer", "admin")),
+):
+    course = _owned_course(db, course_id, current_user)
+    return (
+        db.query(models.LectureSession)
+        .filter(models.LectureSession.course_id == course.id)
+        .order_by(models.LectureSession.created_at.asc())
+        .all()
+    )
+
+
+@router.post("/lecturer/courses/{course_id}/sessions", response_model=models.LectureSessionResponse, status_code=status.HTTP_201_CREATED)
+def create_lecture_session(
+    course_id: str,
+    payload: models.LectureSessionCreate,
+    db: Session = Depends(database.get_db),
+    current_user: models.User = Depends(auth.require_role("lecturer", "admin")),
+):
+    course = _owned_course(db, course_id, current_user)
+    if payload.recording_override not in VALID_OVERRIDES:
+        raise HTTPException(status_code=400, detail="recording_override must be inherit, allow, or deny")
+    session = models.LectureSession(
+        course_id=course.id,
+        title=payload.title.strip(),
+        session_date=payload.session_date,
+        starts_at=payload.starts_at,
+        ends_at=payload.ends_at,
+        recording_override=payload.recording_override,
+        override_note=payload.override_note,
+        revoked_at=datetime.utcnow() if payload.recording_override == "deny" else None,
+        created_by=current_user.id,
+    )
+    db.add(session)
+    db.commit()
+    db.refresh(session)
+    action = "SESSION_RECORDING_REVOKED" if payload.recording_override == "deny" else "SESSION_CREATED"
+    auth.log_activity(db, current_user.id, action, "lecture_session", session.id, {"course_id": course.id})
+    return session
+
+
+@router.patch("/lecturer/courses/{course_id}/sessions/{session_id}", response_model=models.LectureSessionResponse)
+def update_lecture_session(
+    course_id: str,
+    session_id: str,
+    payload: models.LectureSessionUpdate,
+    db: Session = Depends(database.get_db),
+    current_user: models.User = Depends(auth.require_role("lecturer", "admin")),
+):
+    course = _owned_course(db, course_id, current_user)
+    session = (
+        db.query(models.LectureSession)
+        .filter(models.LectureSession.id == session_id, models.LectureSession.course_id == course.id)
+        .first()
+    )
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    fields_set = payload.model_fields_set
+    if "recording_override" in fields_set and payload.recording_override is not None:
+        if payload.recording_override not in VALID_OVERRIDES:
+            raise HTTPException(status_code=400, detail="recording_override must be inherit, allow, or deny")
+        session.recording_override = payload.recording_override
+        session.revoked_at = datetime.utcnow() if payload.recording_override == "deny" else None
+    for field in ("title", "session_date", "starts_at", "ends_at", "override_note"):
+        if field in fields_set and getattr(payload, field) is not None:
+            setattr(session, field, getattr(payload, field))
+    db.commit()
+    db.refresh(session)
+    action = "SESSION_RECORDING_REVOKED" if session.recording_override == "deny" else "SESSION_UPDATED"
+    auth.log_activity(db, current_user.id, action, "lecture_session", session.id, {"override": session.recording_override})
+    return session
+
+
+@router.get("/courses/{course_id}/sessions", response_model=List[models.LectureSessionResponse])
+def list_course_sessions_for_student(
+    course_id: str,
+    db: Session = Depends(database.get_db),
+    current_user: models.User = Depends(auth.get_current_active_user),
+):
+    course = db.query(models.Course).filter(models.Course.id == course_id).first()
+    if not course:
+        raise HTTPException(status_code=404, detail="Course not found")
+    if current_user.role == "student":
+        enrolled = (
+            db.query(models.CourseEnrollment)
+            .filter(
+                models.CourseEnrollment.course_id == course_id,
+                models.CourseEnrollment.student_id == current_user.id,
+            )
+            .first()
+        )
+        if not enrolled:
+            raise HTTPException(status_code=403, detail="You must join the course to view its sessions")
+    elif current_user.role == "lecturer" and course.lecturer_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Not assigned to this course")
+    return (
+        db.query(models.LectureSession)
+        .filter(models.LectureSession.course_id == course_id)
+        .order_by(models.LectureSession.created_at.asc())
+        .all()
+    )
+
+
+@router.post("/courses/join", status_code=status.HTTP_201_CREATED)
+def join_course_by_code(
+    payload: models.JoinByCode,
+    db: Session = Depends(database.get_db),
+    current_user: models.User = Depends(auth.require_role("student", "admin")),
+):
+    """Enroll using a course code such as CSC440."""
+    code = payload.code.strip()
+    course = db.query(models.Course).filter(models.Course.code == code).first()
+    if not course:
+        raise HTTPException(status_code=404, detail="Course not found")
+    existing = (
+        db.query(models.CourseEnrollment)
+        .filter(
+            models.CourseEnrollment.course_id == course.id,
+            models.CourseEnrollment.student_id == current_user.id,
+        )
+        .first()
+    )
+    if existing:
+        return {"message": "Already enrolled", "enrollment_id": existing.id, "course_id": course.id}
+    enrollment = models.CourseEnrollment(course_id=course.id, student_id=current_user.id)
+    db.add(enrollment)
+    db.commit()
+    db.refresh(enrollment)
+    auth.log_activity(db, current_user.id, "COURSE_JOINED", "course", course.id, {"code": course.code})
+    return {"message": "Enrolled successfully", "enrollment_id": enrollment.id, "course_id": course.id}
+
+
 @router.patch("/lecturer/courses/{course_id}/consent-settings", response_model=models.CourseResponse)
 def update_course_consent_settings(
     course_id: str,
@@ -392,6 +668,7 @@ def admin_create_course(
         code=payload.code,
         title=payload.title,
         description=payload.description,
+        academic_term=payload.academic_term,
         lecturer_id=payload.lecturer_id,
         allow_student_uploads=payload.allow_student_uploads,
         default_consent_required=payload.default_consent_required,
@@ -418,7 +695,7 @@ def admin_update_course(
     fields_set = payload.model_fields_set
     if "lecturer_id" in fields_set:
         course.lecturer_id = payload.lecturer_id
-    for field in ("title", "description", "allow_student_uploads", "default_consent_required"):
+    for field in ("title", "description", "academic_term", "allow_student_uploads", "default_consent_required"):
         if field in fields_set and getattr(payload, field) is not None:
             setattr(course, field, getattr(payload, field))
 
@@ -569,6 +846,34 @@ def _student_portal(db: Session, user: models.User) -> models.PortalScreen:
         subtitle=user.email,
         sections=[
             models.PortalSection(
+                id="join-code",
+                title="Join with a course code",
+                cards=[
+                    models.PortalCard(
+                        id="join-by-code",
+                        title="Enter the code from your lecturer",
+                        lines=["Example: CSC440"],
+                        actions=[
+                            models.PortalAction(
+                                id="join-code-action",
+                                label="Join course",
+                                method="POST",
+                                path="/courses/join",
+                                style="primary",
+                                form=[
+                                    models.PortalField(
+                                        name="code",
+                                        label="Course code",
+                                        placeholder="CSC440",
+                                        required=True,
+                                    )
+                                ],
+                            )
+                        ],
+                    )
+                ],
+            ),
+            models.PortalSection(
                 id="mine",
                 title="My courses",
                 empty="Join a course before you ask to record it.",
@@ -610,9 +915,57 @@ def _lecturer_portal(db: Session, user: models.User) -> models.PortalScreen:
                 title=f"{course.code} — {course.title}",
                 lines=[
                     f"Student uploads: {'on' if course.allow_student_uploads else 'off'}",
-                    f"Consent: {'required' if course.default_consent_required else 'optional'}",
+                    f"Course recording: {'on' if course.recording_enabled and not course.recording_revoked_at else 'off'}",
+                    course.recording_conditions or "No recording conditions set",
                 ],
                 actions=[
+                    models.PortalAction(
+                        id=f"grant-{course.id}",
+                        label="Revoke course recording" if course.recording_enabled and not course.recording_revoked_at else "Grant course recording",
+                        method="PUT",
+                        path=f"/lecturer/courses/{course.id}/recording-policy",
+                        style="warning" if course.recording_enabled and not course.recording_revoked_at else "primary",
+                        form=[
+                            models.PortalField(
+                                name="recording_conditions",
+                                label="Conditions",
+                                placeholder="In-class lectures only",
+                                required=False,
+                            )
+                        ],
+                        body={"recording_enabled": not (course.recording_enabled and not course.recording_revoked_at)},
+                    ),
+                    models.PortalAction(
+                        id=f"enroll-{course.id}",
+                        label="Add student",
+                        method="POST",
+                        path=f"/lecturer/courses/{course.id}/enrollments",
+                        style="neutral",
+                        form=[
+                            models.PortalField(
+                                name="email",
+                                label="Student email",
+                                placeholder="student@university.edu",
+                                required=True,
+                            )
+                        ],
+                    ),
+                    models.PortalAction(
+                        id=f"session-{course.id}",
+                        label="Add session",
+                        method="POST",
+                        path=f"/lecturer/courses/{course.id}/sessions",
+                        style="neutral",
+                        form=[
+                            models.PortalField(name="title", label="Session title", placeholder="Week 4 — Rasterization", required=True),
+                            models.PortalField(
+                                name="recording_override",
+                                label="Override (inherit, allow, or deny)",
+                                placeholder="inherit",
+                                required=False,
+                            ),
+                        ],
+                    ),
                     models.PortalAction(
                         id=f"uploads-{course.id}",
                         label="Turn uploads off" if course.allow_student_uploads else "Allow uploads",
@@ -697,9 +1050,35 @@ def _lecturer_portal(db: Session, user: models.User) -> models.PortalScreen:
         subtitle=user.email,
         sections=[
             models.PortalSection(
+                id="create",
+                title="New course",
+                cards=[
+                    models.PortalCard(
+                        id="create-course",
+                        title="Create a course you teach",
+                        lines=["Students join with the course code."],
+                        actions=[
+                            models.PortalAction(
+                                id="create-course-action",
+                                label="Create course",
+                                method="POST",
+                                path="/lecturer/courses",
+                                style="primary",
+                                form=[
+                                    models.PortalField(name="code", label="Course code", placeholder="CSC440", required=True),
+                                    models.PortalField(name="title", label="Title", placeholder="Computer Graphics", required=True),
+                                    models.PortalField(name="description", label="Description", placeholder="Optional", required=False),
+                                    models.PortalField(name="academic_term", label="Academic session", placeholder="2026/2027", required=False),
+                                ],
+                            )
+                        ],
+                    )
+                ],
+            ),
+            models.PortalSection(
                 id="courses",
                 title="My courses",
-                empty="An administrator has not assigned a course to you yet.",
+                empty="Create a course or ask an administrator to assign one.",
                 cards=course_cards,
             ),
             models.PortalSection(

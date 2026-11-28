@@ -1,13 +1,18 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { router } from 'expo-router';
 import { useFocusEffect } from 'expo-router';
-import { Course, RecordingRequest, rbacApi } from '@/utils/rbacApi';
+import { API_BASE_URL } from '@/constants/api';
+import { Course, rbacApi } from '@/utils/rbacApi';
 
 export interface CourseTarget {
   courseId: string;
   requestId?: string;
+  sessionId?: string;
   label: string;
 }
+
+type SessionOption = { id: string; title: string; recording_override: string };
 
 type Props = {
   getToken: () => Promise<string | null>;
@@ -22,27 +27,21 @@ type Props = {
 export function CourseTargetPicker({ getToken, value, onChange, color, muted, accent, surface }: Props) {
   const [options, setOptions] = useState<CourseTarget[]>([]);
   const [blocked, setBlocked] = useState<string[]>([]);
+  const [sessions, setSessions] = useState<SessionOption[]>([]);
+  const [isStudent, setIsStudent] = useState<boolean | null>(null);
 
   const load = useCallback(async () => {
     const token = await getToken();
     if (!token) return;
     try {
       const me = await rbacApi.getMe(token);
+      setIsStudent(me.role === 'student');
       if (me.role !== 'student') {
         setOptions([]);
         setBlocked([]);
         return;
       }
-      const [courses, requests] = await Promise.all([
-        rbacApi.myEnrollments(token),
-        rbacApi.myConsentRequests(token),
-      ]);
-      const approved = new Map<string, RecordingRequest>();
-      for (const request of requests) {
-        if (request.status === 'approved' && !approved.has(request.course_id)) {
-          approved.set(request.course_id, request);
-        }
-      }
+      const courses = await rbacApi.myEnrollments(token);
       const ready: CourseTarget[] = [];
       const waiting: string[] = [];
       for (const course of courses as Course[]) {
@@ -51,20 +50,12 @@ export function CourseTargetPicker({ getToken, value, onChange, color, muted, ac
           waiting.push(`${label} (uploads off)`);
           continue;
         }
-        if (!course.default_consent_required) {
-          ready.push({ courseId: course.id, label });
-          continue;
-        }
-        const request = approved.get(course.id);
-        if (request) {
-          ready.push({ courseId: course.id, requestId: request.id, label });
-        } else {
-          waiting.push(`${label} (needs approval)`);
-        }
+        ready.push({ courseId: course.id, label });
       }
       setOptions(ready);
       setBlocked(waiting);
     } catch {
+      setIsStudent(null);
       setOptions([]);
       setBlocked([]);
     }
@@ -76,25 +67,68 @@ export function CourseTargetPicker({ getToken, value, onChange, color, muted, ac
     }, [load]),
   );
 
-  if (options.length === 0 && blocked.length === 0) return null;
+  useEffect(() => {
+    if (!value && options.length === 1) {
+      onChange(options[0]);
+    }
+  }, [options, value, onChange]);
+
+  useEffect(() => {
+    let active = true;
+    async function loadSessions() {
+      if (!value?.courseId) {
+        setSessions([]);
+        return;
+      }
+      const token = await getToken();
+      if (!token) return;
+      try {
+        const res = await fetch(`${API_BASE_URL}/courses/${value.courseId}/sessions`, {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+        });
+        if (!res.ok) {
+          if (active) setSessions([]);
+          return;
+        }
+        const data = (await res.json()) as SessionOption[];
+        if (active) setSessions(data);
+      } catch {
+        if (active) setSessions([]);
+      }
+    }
+    loadSessions();
+    return () => {
+      active = false;
+    };
+  }, [value?.courseId, getToken]);
+
+  if (isStudent === false) {
+    return null;
+  }
+
+  if (options.length === 0 && blocked.length === 0) {
+    return (
+      <View style={styles.wrap}>
+        <Text style={[styles.label, { color: muted }]}>Course (required)</Text>
+        <Text style={[styles.hint, { color: muted }]}>Enroll in a course from the Portal to record lectures.</Text>
+        <TouchableOpacity onPress={() => router.push('/(tabs)/portal')} style={[styles.portalBtn, { backgroundColor: accent }]}>
+          <Text style={{ color: '#fff', fontWeight: '700' }}>Open Portal</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.wrap}>
-      <Text style={[styles.label, { color: muted }]}>Attach this recording</Text>
+      <Text style={[styles.label, { color: muted }]}>Course (required)</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
-        <TouchableOpacity
-          style={[styles.chip, { backgroundColor: value ? surface : accent }]}
-          onPress={() => onChange(null)}
-        >
-          <Text style={{ color: value ? color : '#fff', fontWeight: '600' }}>Personal notes</Text>
-        </TouchableOpacity>
         {options.map((option) => {
           const selected = value?.courseId === option.courseId;
           return (
             <TouchableOpacity
               key={option.courseId}
               style={[styles.chip, { backgroundColor: selected ? accent : surface }]}
-              onPress={() => onChange(option)}
+              onPress={() => onChange({ courseId: option.courseId, label: option.label })}
             >
               <Text style={{ color: selected ? '#fff' : color, fontWeight: '600' }}>{option.label}</Text>
             </TouchableOpacity>
@@ -106,6 +140,34 @@ export function CourseTargetPicker({ getToken, value, onChange, color, muted, ac
           {line}
         </Text>
       ))}
+      {!value && options.length > 0 ? (
+        <Text style={[styles.hint, { color: muted }]}>Select a course to enable recording.</Text>
+      ) : null}
+      {value && sessions.length > 0 ? (
+        <>
+          <Text style={[styles.label, { color: muted }]}>Lecture session</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
+            {sessions.map((session) => {
+              const selected = value.sessionId === session.id;
+              return (
+                <TouchableOpacity
+                  key={session.id}
+                  style={[styles.chip, { backgroundColor: selected ? accent : surface }]}
+                  onPress={() => onChange({ ...value, sessionId: session.id })}
+                >
+                  <Text style={{ color: selected ? '#fff' : color, fontWeight: '600' }}>
+                    {session.title}
+                    {session.recording_override === 'deny' ? ' (denied)' : ''}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+          {!value.sessionId ? (
+            <Text style={[styles.hint, { color: muted }]}>Select the lecture session for this recording.</Text>
+          ) : null}
+        </>
+      ) : null}
     </View>
   );
 }
@@ -116,4 +178,5 @@ const styles = StyleSheet.create({
   row: { gap: 8, paddingRight: 8 },
   chip: { borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
   hint: { fontSize: 12 },
+  portalBtn: { alignSelf: 'flex-start', borderRadius: 999, paddingHorizontal: 16, paddingVertical: 10, marginTop: 4 },
 });

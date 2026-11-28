@@ -77,6 +77,14 @@ def ensure_auth_schema():
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN DEFAULT TRUE",
         "ALTER TABLE lectures ADD COLUMN IF NOT EXISTS course_id VARCHAR",
         "ALTER TABLE lectures ADD COLUMN IF NOT EXISTS recording_request_id VARCHAR",
+        "ALTER TABLE recording_requests ADD COLUMN IF NOT EXISTS consumed_at TIMESTAMP",
+        "ALTER TABLE recording_requests ADD COLUMN IF NOT EXISTS consumed_lecture_id VARCHAR",
+        "ALTER TABLE courses ADD COLUMN IF NOT EXISTS academic_term VARCHAR",
+        "ALTER TABLE courses ADD COLUMN IF NOT EXISTS recording_enabled BOOLEAN DEFAULT FALSE",
+        "ALTER TABLE courses ADD COLUMN IF NOT EXISTS recording_conditions VARCHAR",
+        "ALTER TABLE courses ADD COLUMN IF NOT EXISTS recording_expires_at TIMESTAMP",
+        "ALTER TABLE courses ADD COLUMN IF NOT EXISTS recording_revoked_at TIMESTAMP",
+        "ALTER TABLE lectures ADD COLUMN IF NOT EXISTS lecture_session_id VARCHAR",
     ]
     with engine.begin() as conn:
         for stmt in statements:

@@ -20,7 +20,23 @@ export interface Course {
   lecturer_id?: string | null;
   allow_student_uploads: boolean;
   default_consent_required: boolean;
+  academic_term?: string | null;
+  recording_enabled?: boolean;
+  recording_conditions?: string | null;
   created_at: string;
+}
+
+export interface CaptureAuthorizeResponse {
+  allowed: boolean;
+  code: string;
+  message: string;
+  course_id?: string | null;
+  recording_request_id?: string | null;
+  consent_scope?: string | null;
+  course_code?: string | null;
+  course_title?: string | null;
+  lecture_session_id?: string | null;
+  lecturer?: { id: string; email: string } | null;
 }
 
 export interface RecordingRequest {

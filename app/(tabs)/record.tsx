@@ -20,6 +20,7 @@ import { logError } from '@/utils/logger';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/app/context/auth';
 import { CourseTarget, CourseTargetPicker } from '@/components/course-target-picker';
+import { useRecordingAuthorization } from '@/hooks/use-recording-authorization';
 
 type RecordingState = 'idle' | 'recording' | 'paused';
 
@@ -41,6 +42,11 @@ export default function RecordScreen() {
   const [loading, setLoading] = useState(false);
 
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+
+  const { canStartCapture, policyMessage, policyStatus, authz, role, refresh } = useRecordingAuthorization(
+    getToken,
+    courseTarget,
+  );
 
   // Pulse animation refs
   const pulse1 = useRef(new Animated.Value(1)).current;
@@ -89,6 +95,10 @@ export default function RecordScreen() {
   }, [state]);
 
   async function startRecording() {
+    if (!canStartCapture) {
+      Alert.alert('Recording locked', policyMessage);
+      return;
+    }
     try {
       const { granted } = await getRecordingPermissionsAsync();
       if (!granted) {
@@ -141,8 +151,22 @@ export default function RecordScreen() {
   }
 
   async function handleSave() {
+    if (role === 'student' && !courseTarget) {
+      Alert.alert('Course required', 'Select an enrolled course before saving this recording.');
+      return;
+    }
+    if (!canStartCapture) {
+      Alert.alert('Not authorized', policyMessage);
+      return;
+    }
     try {
       setLoading(true);
+      const latestAuthz = await refresh();
+      if (role === 'student' && !latestAuthz?.allowed) {
+        setLoading(false);
+        Alert.alert('Not authorized', latestAuthz?.message || policyMessage);
+        return;
+      }
       await recorder.stop();
       const uri = recorder.uri;
       setState('idle');
@@ -189,8 +213,12 @@ export default function RecordScreen() {
         formData.append('title', defaultTitle);
         if (courseTarget) {
           formData.append('course_id', courseTarget.courseId);
-          if (courseTarget.requestId) {
-            formData.append('recording_request_id', courseTarget.requestId);
+          const consentId = latestAuthz?.recording_request_id || courseTarget.requestId;
+          if (consentId) {
+            formData.append('recording_request_id', consentId);
+          }
+          if (courseTarget.sessionId) {
+            formData.append('lecture_session_id', courseTarget.sessionId);
           }
         }
 
@@ -235,6 +263,25 @@ export default function RecordScreen() {
           accent={C.secondary}
           surface={C.surfaceContainerHigh}
         />
+        {role === 'student' && policyStatus !== 'loading' && (
+          <View
+            style={[
+              styles.policyBanner,
+              {
+                backgroundColor: canStartCapture ? C.secondaryContainer : C.errorContainer,
+                borderColor: canStartCapture ? C.secondary : C.error,
+              },
+            ]}>
+            <Ionicons
+              name={canStartCapture ? 'shield-checkmark-outline' : 'lock-closed-outline'}
+              size={18}
+              color={canStartCapture ? C.secondary : C.error}
+            />
+            <Text style={[styles.policyText, { color: canStartCapture ? C.onSecondaryContainer : C.error }]}>
+              {policyMessage}
+            </Text>
+          </View>
+        )}
         {/* Pulsing rings */}
         <View style={styles.orbContainer}>
           <Animated.View
@@ -283,9 +330,11 @@ export default function RecordScreen() {
               {
                 backgroundColor: isRecording ? C.secondary : isPaused ? C.primaryContainer : C.surfaceContainerHigh,
                 shadowColor: isRecording ? C.secondary : '#031635',
+                opacity: !canStartCapture && state === 'idle' ? 0.45 : 1,
               },
             ]}
             onPress={handleStartStop}
+            disabled={!canStartCapture && state === 'idle'}
             activeOpacity={0.85}>
             <Ionicons
               name={isRecording ? 'pause' : isPaused ? 'play' : 'mic'}
@@ -300,10 +349,16 @@ export default function RecordScreen() {
           {formatDuration(elapsed)}
         </Text>
         <Text style={[styles.statusText, { color: C.onSurfaceVariant }]}>
-          {state === 'idle' && 'Tap the mic to start recording'}
-          {state === 'recording' && '● Recording…'}
+          {state === 'idle' &&
+            (canStartCapture ? 'Authorized — tap the mic to start' : 'Recording locked until course consent is granted')}
+          {state === 'recording' && (canStartCapture ? '● Recording (authorized)' : '● Recording…')}
           {state === 'paused' && '▐▐ Paused — tap to resume'}
         </Text>
+        {authz?.recording_request_id && state === 'idle' && canStartCapture && (
+          <Text style={[styles.consentRef, { color: C.onSurfaceVariant }]}>
+            Consent ref: {authz.recording_request_id.slice(0, 8)}…
+          </Text>
+        )}
 
         {/* Action buttons */}
         {isActive && (
@@ -403,9 +458,22 @@ const styles = StyleSheet.create({
   statusText: {
     fontSize: 14,
     fontWeight: '500',
-    marginBottom: 40,
+    marginBottom: 8,
     letterSpacing: 0.2,
   },
+  consentRef: { fontSize: 12, marginBottom: 32, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
+  policyBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 16,
+    width: '100%',
+  },
+  policyText: { flex: 1, fontSize: 13, fontWeight: '600', lineHeight: 18 },
   actionRow: {
     flexDirection: 'row',
     gap: 14,

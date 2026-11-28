@@ -36,12 +36,18 @@ class Course(Base):
     lecturer_id = Column(String, ForeignKey("users.id"), nullable=True)
     allow_student_uploads = Column(Boolean, nullable=False, default=True)
     default_consent_required = Column(Boolean, nullable=False, default=True)
+    academic_term = Column(String, nullable=True)
+    recording_enabled = Column(Boolean, nullable=False, default=False)
+    recording_conditions = Column(String, nullable=True)
+    recording_expires_at = Column(DateTime, nullable=True)
+    recording_revoked_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     lecturer = relationship("User", back_populates="taught_courses", foreign_keys=[lecturer_id])
     enrollments = relationship("CourseEnrollment", back_populates="course", cascade="all, delete-orphan")
     recording_requests = relationship("RecordingRequest", back_populates="course", cascade="all, delete-orphan")
     materials = relationship("CourseMaterial", back_populates="course", cascade="all, delete-orphan")
+    sessions = relationship("LectureSession", back_populates="course", cascade="all, delete-orphan")
 
 class CourseEnrollment(Base):
     __tablename__ = "course_enrollments"
@@ -54,6 +60,23 @@ class CourseEnrollment(Base):
 
     course = relationship("Course", back_populates="enrollments")
     student = relationship("User", back_populates="enrollments")
+
+class LectureSession(Base):
+    __tablename__ = "lecture_sessions"
+
+    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    course_id = Column(String, ForeignKey("courses.id"), nullable=False, index=True)
+    title = Column(String, nullable=False)
+    session_date = Column(DateTime, nullable=True)
+    starts_at = Column(DateTime, nullable=True)
+    ends_at = Column(DateTime, nullable=True)
+    recording_override = Column(String, nullable=False, default="inherit")  # inherit | allow | deny
+    override_note = Column(String, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+    created_by = Column(String, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    course = relationship("Course", back_populates="sessions")
 
 class RecordingRequest(Base):
     __tablename__ = "recording_requests"
@@ -70,6 +93,8 @@ class RecordingRequest(Base):
     reviewed_by = Column(String, ForeignKey("users.id"), nullable=True)
     reviewed_at = Column(DateTime, nullable=True)
     rejection_reason = Column(String, nullable=True)
+    consumed_at = Column(DateTime, nullable=True)
+    consumed_lecture_id = Column(String, ForeignKey("lectures.id"), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     course = relationship("Course", back_populates="recording_requests")
@@ -128,6 +153,7 @@ class Lecture(Base):
     user_id = Column(String, ForeignKey("users.id"), nullable=True)
     course_id = Column(String, ForeignKey("courses.id"), nullable=True)
     recording_request_id = Column(String, ForeignKey("recording_requests.id"), nullable=True)
+    lecture_session_id = Column(String, ForeignKey("lecture_sessions.id"), nullable=True)
     user = relationship("User", back_populates="lectures")
 
 # Pydantic Schemas
@@ -180,11 +206,13 @@ class LectureResponse(BaseModel):
     user_id: Optional[str] = None
     course_id: Optional[str] = None
     recording_request_id: Optional[str] = None
+    lecture_session_id: Optional[str] = None
 
 class CourseCreate(BaseModel):
     code: str
     title: str
     description: Optional[str] = None
+    academic_term: Optional[str] = None
     lecturer_id: Optional[str] = None
     allow_student_uploads: bool = True
     default_consent_required: bool = True
@@ -192,6 +220,7 @@ class CourseCreate(BaseModel):
 class CourseUpdate(BaseModel):
     title: Optional[str] = None
     description: Optional[str] = None
+    academic_term: Optional[str] = None
     lecturer_id: Optional[str] = None
     allow_student_uploads: Optional[bool] = None
     default_consent_required: Optional[bool] = None
@@ -202,9 +231,55 @@ class CourseResponse(BaseModel):
     code: str
     title: str
     description: Optional[str] = None
+    academic_term: Optional[str] = None
     lecturer_id: Optional[str] = None
     allow_student_uploads: bool
     default_consent_required: bool
+    recording_enabled: bool = False
+    recording_conditions: Optional[str] = None
+    recording_expires_at: Optional[datetime] = None
+    recording_revoked_at: Optional[datetime] = None
+    created_at: datetime
+
+class JoinByCode(BaseModel):
+    code: str
+
+class EnrollmentByEmail(BaseModel):
+    email: str
+
+class RecordingPolicyUpdate(BaseModel):
+    recording_enabled: bool
+    recording_conditions: Optional[str] = None
+    recording_expires_at: Optional[datetime] = None
+
+class LectureSessionCreate(BaseModel):
+    title: str
+    session_date: Optional[datetime] = None
+    starts_at: Optional[datetime] = None
+    ends_at: Optional[datetime] = None
+    recording_override: str = "inherit"
+    override_note: Optional[str] = None
+
+class LectureSessionUpdate(BaseModel):
+    title: Optional[str] = None
+    session_date: Optional[datetime] = None
+    starts_at: Optional[datetime] = None
+    ends_at: Optional[datetime] = None
+    recording_override: Optional[str] = None
+    override_note: Optional[str] = None
+
+class LectureSessionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    course_id: str
+    title: str
+    session_date: Optional[datetime] = None
+    starts_at: Optional[datetime] = None
+    ends_at: Optional[datetime] = None
+    recording_override: str
+    override_note: Optional[str] = None
+    revoked_at: Optional[datetime] = None
+    created_by: Optional[str] = None
     created_at: datetime
 
 class RecordingRequestCreate(BaseModel):
@@ -217,6 +292,18 @@ class RecordingRequestAction(BaseModel):
     rejection_reason: Optional[str] = None
     consent_scope: Optional[str] = None
 
+class CaptureAuthorizeResponse(BaseModel):
+    allowed: bool
+    code: str
+    message: str
+    course_id: Optional[str] = None
+    recording_request_id: Optional[str] = None
+    consent_scope: Optional[str] = None
+    course_code: Optional[str] = None
+    course_title: Optional[str] = None
+    lecture_session_id: Optional[str] = None
+    lecturer: Optional[dict] = None
+
 class RecordingRequestResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
@@ -228,6 +315,8 @@ class RecordingRequestResponse(BaseModel):
     status: str
     consent_scope: str
     expires_at: Optional[datetime] = None
+    consumed_at: Optional[datetime] = None
+    consumed_lecture_id: Optional[str] = None
     reviewed_by: Optional[str] = None
     reviewed_at: Optional[datetime] = None
     rejection_reason: Optional[str] = None

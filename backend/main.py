@@ -19,6 +19,7 @@ import transcriber
 import ai_generator
 import auth
 import routers_rbac
+import capture_authorization
 from logger import logger
 
 app = FastAPI(title="LecVoice AI Backend API")
@@ -220,6 +221,7 @@ async def upload_lecture(
     title: str = Form("Untitled Lecture"),
     course_id: Optional[str] = Form(None),
     recording_request_id: Optional[str] = Form(None),
+    lecture_session_id: Optional[str] = Form(None),
     db: Session = Depends(database.get_db),
     current_user: models.User = Depends(auth.get_current_active_user)
 ):
@@ -228,33 +230,21 @@ async def upload_lecture(
     and launches background processing task.
     """
     linked_request_id = recording_request_id
-    if course_id and current_user.role == "student":
-        course = db.query(models.Course).filter(models.Course.id == course_id).first()
-        if not course:
-            raise HTTPException(status_code=404, detail="Course not found")
-        if not course.allow_student_uploads:
-            raise HTTPException(status_code=403, detail="Student uploads are disabled for this course")
-        if course.default_consent_required:
-            req = None
-            if recording_request_id:
-                req = db.query(models.RecordingRequest).filter(
-                    models.RecordingRequest.id == recording_request_id,
-                    models.RecordingRequest.student_id == current_user.id,
-                    models.RecordingRequest.course_id == course_id,
-                    models.RecordingRequest.status == "approved",
-                ).first()
-            else:
-                req = db.query(models.RecordingRequest).filter(
-                    models.RecordingRequest.student_id == current_user.id,
-                    models.RecordingRequest.course_id == course_id,
-                    models.RecordingRequest.status == "approved",
-                ).first()
-            if not req:
-                raise HTTPException(
-                    status_code=403,
-                    detail="Approved lecturer consent is required before uploading to this course",
-                )
-            linked_request_id = req.id
+    if current_user.role == "student":
+        if not course_id:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "COURSE_REQUIRED", "message": capture_authorization.STUDENT_CAPTURE_CODES["COURSE_REQUIRED"]},
+            )
+        authz = capture_authorization.authorize_student_capture(
+            db, current_user, course_id, recording_request_id, lecture_session_id
+        )
+        if not authz["allowed"]:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": authz["code"], "message": authz["message"]},
+            )
+        linked_request_id = authz.get("recording_request_id") or linked_request_id
     # Create a local temporary copy of the file for duration parsing and chunking
     temp_dir = tempfile.gettempdir()
     temp_file_path = os.path.join(temp_dir, f"upload_{uuid.uuid4().hex}_{file.filename}")
@@ -287,10 +277,27 @@ async def upload_lecture(
         user_id=current_user.id,
         course_id=course_id,
         recording_request_id=linked_request_id,
+        lecture_session_id=lecture_session_id,
     )
     db.add(lecture)
     db.commit()
     db.refresh(lecture)
+
+    capture_authorization.consume_single_session_consent(db, linked_request_id, lecture.id)
+    if current_user.role == "student":
+        auth.log_activity(
+            db,
+            current_user.id,
+            "LECTURE_CAPTURED",
+            "lecture",
+            lecture.id,
+            {
+                "course_id": course_id,
+                "recording_request_id": linked_request_id,
+                "lecture_session_id": lecture_session_id,
+            },
+        )
+    db.commit()
     
     # Launch processing in background
     background_tasks.add_task(
@@ -301,6 +308,33 @@ async def upload_lecture(
     )
     
     return lecture
+
+
+@app.get("/api/capture/authorize", response_model=models.CaptureAuthorizeResponse)
+def capture_authorize(
+    course_id: Optional[str] = None,
+    recording_request_id: Optional[str] = None,
+    lecture_session_id: Optional[str] = None,
+    db: Session = Depends(database.get_db),
+    current_user: models.User = Depends(auth.get_current_active_user),
+):
+    """
+    Preflight check before in-app recording or file upload (strict academic policy for students).
+    """
+    if current_user.role != "student":
+        return models.CaptureAuthorizeResponse(
+            allowed=True,
+            code="OK",
+            message="Staff capture does not require student consent flow.",
+            course_id=course_id,
+            recording_request_id=recording_request_id,
+            lecture_session_id=lecture_session_id,
+        )
+    payload = capture_authorization.authorize_student_capture(
+        db, current_user, course_id, recording_request_id, lecture_session_id
+    )
+    return models.CaptureAuthorizeResponse(**payload)
+
 
 @app.get("/api/lectures", response_model=List[models.LectureResponse])
 def get_lectures(

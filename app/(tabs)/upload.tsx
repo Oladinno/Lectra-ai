@@ -25,6 +25,7 @@ import { logError } from '@/utils/logger';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/app/context/auth';
 import { CourseTarget, CourseTargetPicker } from '@/components/course-target-picker';
+import { useRecordingAuthorization } from '@/hooks/use-recording-authorization';
 
 export default function UploadScreen() {
   const colorScheme = useColorScheme();
@@ -39,6 +40,11 @@ export default function UploadScreen() {
   const [activeUploadXHR, setActiveUploadXHR] = useState<XMLHttpRequest | null>(null);
   const [recentUploads, setRecentUploads] = useState<any[]>([]);
   const [uploadsLoading, setUploadsLoading] = useState(true);
+
+  const { canStartCapture, policyMessage, policyStatus, authz, role, refresh } = useRecordingAuthorization(
+    getToken,
+    courseTarget,
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -71,7 +77,20 @@ export default function UploadScreen() {
   }));
 
   async function handlePickFile() {
+    if (role === 'student' && !courseTarget) {
+      Alert.alert('Course required', 'Select an enrolled course before uploading.');
+      return;
+    }
+    if (!canStartCapture) {
+      Alert.alert('Upload locked', policyMessage);
+      return;
+    }
     try {
+      const latestAuthz = await refresh();
+      if (role === 'student' && !latestAuthz?.allowed) {
+        Alert.alert('Upload locked', latestAuthz?.message || policyMessage);
+        return;
+      }
       const result = await DocumentPicker.getDocumentAsync({
         type: 'audio/*',
         copyToCacheDirectory: true,
@@ -101,8 +120,12 @@ export default function UploadScreen() {
       formData.append('title', defaultTitle);
       if (courseTarget) {
         formData.append('course_id', courseTarget.courseId);
-        if (courseTarget.requestId) {
-          formData.append('recording_request_id', courseTarget.requestId);
+        const consentId = latestAuthz?.recording_request_id || courseTarget?.requestId;
+        if (consentId) {
+          formData.append('recording_request_id', consentId);
+        }
+        if (courseTarget.sessionId) {
+          formData.append('lecture_session_id', courseTarget.sessionId);
         }
       }
 
@@ -183,10 +206,36 @@ export default function UploadScreen() {
           surface={C.surfaceContainerHigh}
         />
 
+        {role === 'student' && policyStatus !== 'loading' && (
+          <View
+            style={[
+              styles.policyBanner,
+              {
+                backgroundColor: canStartCapture ? C.secondary + '22' : C.errorContainer,
+                borderColor: canStartCapture ? C.secondary : C.error,
+              },
+            ]}>
+            <Ionicons
+              name={canStartCapture ? 'shield-checkmark-outline' : 'lock-closed-outline'}
+              size={18}
+              color={canStartCapture ? C.secondary : C.error}
+            />
+            <Text style={[styles.policyText, { color: canStartCapture ? C.primary : C.error }]}>{policyMessage}</Text>
+          </View>
+        )}
+
         {/* Drop Zone */}
         <TouchableOpacity
-          style={[styles.dropZone, { borderColor: uploading ? C.secondary : C.outlineVariant, backgroundColor: C.surfaceContainerLowest }]}
+          style={[
+            styles.dropZone,
+            {
+              borderColor: uploading ? C.secondary : C.outlineVariant,
+              backgroundColor: C.surfaceContainerLowest,
+              opacity: role === 'student' && !canStartCapture ? 0.55 : 1,
+            },
+          ]}
           onPress={handlePickFile}
+          disabled={role === 'student' && !canStartCapture}
           activeOpacity={0.85}>
           <View style={[styles.iconCircle, { backgroundColor: C.secondary + '18' }]}>
             <MaterialIcons name="cloud-upload" size={48} color={C.secondary} />
@@ -315,6 +364,17 @@ const styles = StyleSheet.create({
   appBarTitle: { fontSize: 22, fontWeight: '700', letterSpacing: -0.3 },
   scrollContent: { paddingHorizontal: 20, paddingTop: 16 },
   heroSub: { fontSize: 14, lineHeight: 20, marginBottom: 20, textAlign: 'center' },
+  policyBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 16,
+  },
+  policyText: { flex: 1, fontSize: 13, fontWeight: '600', lineHeight: 18 },
   dropZone: {
     borderWidth: 2,
     borderStyle: 'dashed',
