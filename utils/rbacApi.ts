@@ -1,4 +1,6 @@
-const API_BASE = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:8000';
+import { API_BASE_URL } from '@/constants/api';
+
+const API_BASE = process.env.EXPO_PUBLIC_API_URL || API_BASE_URL;
 
 export type UserRole = 'student' | 'lecturer' | 'admin';
 
@@ -55,7 +57,8 @@ async function apiFetch<T>(path: string, token: string, options: RequestInit = {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(err.detail || `Request failed (${res.status})`);
+    const detail = typeof err.detail === 'string' ? err.detail : res.statusText;
+    throw new Error(detail || `Request failed (${res.status})`);
   }
   return res.json();
 }

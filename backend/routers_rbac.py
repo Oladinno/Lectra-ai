@@ -371,10 +371,12 @@ def admin_update_course(
     if not course:
         raise HTTPException(status_code=404, detail="Course not found")
 
-    for field in ("title", "description", "lecturer_id", "allow_student_uploads", "default_consent_required"):
-        val = getattr(payload, field)
-        if val is not None:
-            setattr(course, field, val)
+    fields_set = payload.model_fields_set
+    if "lecturer_id" in fields_set:
+        course.lecturer_id = payload.lecturer_id
+    for field in ("title", "description", "allow_student_uploads", "default_consent_required"):
+        if field in fields_set and getattr(payload, field) is not None:
+            setattr(course, field, getattr(payload, field))
 
     db.commit()
     db.refresh(course)
