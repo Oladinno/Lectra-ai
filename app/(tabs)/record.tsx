@@ -9,6 +9,7 @@ import {
   Platform,
   Alert,
   ActivityIndicator,
+  ScrollView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useColorScheme } from '@/hooks/use-color-scheme';
@@ -245,43 +246,65 @@ export default function RecordScreen() {
   const isRecording = state === 'recording';
   const isPaused = state === 'paused';
   const isActive = isRecording || isPaused;
+  const locked = role === 'student' && !canStartCapture && state === 'idle';
+  const statusLabel = isRecording ? 'Recording' : isPaused ? 'Paused' : canStartCapture ? 'Authorized' : 'Locked';
+  const consentLine = authz?.recording_request_id
+    ? `Consent ${authz.recording_request_id.slice(0, 8)}`
+    : authz?.consent_scope === 'course_grant'
+      ? 'Course permission'
+      : authz?.consent_scope === 'session_allow'
+        ? 'Session permission'
+        : null;
 
   return (
     <View style={[styles.root, { backgroundColor: C.background }]}>
-      {/* App Bar */}
       <View style={[styles.appBar, { backgroundColor: C.surface, paddingTop: insets.top + 16, height: 64 + insets.top + 16 }]}>
         <Text style={[styles.appBarTitle, { color: C.primary }]}>Record Lecture</Text>
       </View>
 
-      <View style={styles.centreContainer}>
-        <CourseTargetPicker
-          getToken={getToken}
-          value={courseTarget}
-          onChange={setCourseTarget}
-          color={C.onSurface}
-          muted={C.onSurfaceVariant}
-          accent={C.secondary}
-          surface={C.surfaceContainerHigh}
-        />
-        {role === 'student' && policyStatus !== 'loading' && (
-          <View
-            style={[
-              styles.policyBanner,
-              {
-                backgroundColor: canStartCapture ? C.secondaryContainer : C.errorContainer,
-                borderColor: canStartCapture ? C.secondary : C.error,
-              },
-            ]}>
-            <Ionicons
-              name={canStartCapture ? 'shield-checkmark-outline' : 'lock-closed-outline'}
-              size={18}
-              color={canStartCapture ? C.secondary : C.error}
-            />
-            <Text style={[styles.policyText, { color: canStartCapture ? C.onSecondaryContainer : C.error }]}>
-              {policyMessage}
-            </Text>
-          </View>
-        )}
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
+        nestedScrollEnabled
+        keyboardShouldPersistTaps="handled">
+        <View style={styles.headerBlock}>
+          <CourseTargetPicker
+            getToken={getToken}
+            value={courseTarget}
+            onChange={setCourseTarget}
+            color={C.onSurface}
+            muted={C.onSurfaceVariant}
+            accent={C.secondary}
+            surface={C.surfaceContainerHigh}
+          />
+          {role === 'student' && policyStatus !== 'loading' && (
+            <View
+              style={[
+                styles.policyBanner,
+                {
+                  backgroundColor: canStartCapture ? C.secondaryFixed : C.errorContainer,
+                  borderColor: canStartCapture ? C.secondary : C.error,
+                },
+              ]}>
+              <Ionicons
+                name={canStartCapture ? 'shield-checkmark-outline' : 'lock-closed-outline'}
+                size={18}
+                color={canStartCapture ? C.onSecondaryFixed : C.onErrorContainer}
+              />
+              <View style={styles.policyCopy}>
+                <Text style={[styles.policyLabel, { color: canStartCapture ? C.onSecondaryFixed : C.onErrorContainer }]}>
+                  {statusLabel}
+                </Text>
+                <Text style={[styles.policyText, { color: canStartCapture ? C.onSecondaryFixedVariant : C.onErrorContainer }]}>
+                  {policyMessage}
+                </Text>
+              </View>
+            </View>
+          )}
+        </View>
+
+        <View style={styles.centreContainer}>
         {/* Pulsing rings */}
         <View style={styles.orbContainer}>
           <Animated.View
@@ -330,35 +353,31 @@ export default function RecordScreen() {
               {
                 backgroundColor: isRecording ? C.secondary : isPaused ? C.primaryContainer : C.surfaceContainerHigh,
                 shadowColor: isRecording ? C.secondary : '#031635',
-                opacity: !canStartCapture && state === 'idle' ? 0.45 : 1,
+                opacity: locked ? 0.55 : 1,
               },
             ]}
             onPress={handleStartStop}
-            disabled={!canStartCapture && state === 'idle'}
+            disabled={locked}
             activeOpacity={0.85}>
             <Ionicons
-              name={isRecording ? 'pause' : isPaused ? 'play' : 'mic'}
+              name={locked ? 'lock-closed' : isRecording ? 'pause' : isPaused ? 'play' : 'mic'}
               size={44}
-              color={isActive ? '#FFFFFF' : C.secondary}
+              color={isActive ? '#FFFFFF' : locked ? C.outline : C.secondary}
             />
           </TouchableOpacity>
         </View>
 
-        {/* Timer */}
         <Text style={[styles.timer, { color: C.primary }]}>
           {formatDuration(elapsed)}
         </Text>
         <Text style={[styles.statusText, { color: C.onSurfaceVariant }]}>
-          {state === 'idle' &&
-            (canStartCapture ? 'Authorized — tap the mic to start' : 'Recording locked until course consent is granted')}
-          {state === 'recording' && (canStartCapture ? '● Recording (authorized)' : '● Recording…')}
-          {state === 'paused' && '▐▐ Paused — tap to resume'}
+          {state === 'idle' && (canStartCapture ? 'Tap the mic to start' : 'Choose a course and session with permission')}
+          {state === 'recording' && 'Recording in progress'}
+          {state === 'paused' && 'Paused — tap to resume'}
         </Text>
-        {authz?.recording_request_id && state === 'idle' && canStartCapture && (
-          <Text style={[styles.consentRef, { color: C.onSurfaceVariant }]}>
-            Consent ref: {authz.recording_request_id.slice(0, 8)}…
-          </Text>
-        )}
+        {consentLine && canStartCapture ? (
+          <Text style={[styles.consentRef, { color: C.onSurfaceVariant }]}>{consentLine}</Text>
+        ) : null}
 
         {/* Action buttons */}
         {isActive && (
@@ -386,9 +405,8 @@ export default function RecordScreen() {
             </TouchableOpacity>
           </View>
         )}
-      </View>
+        </View>
 
-      {/* Tips card */}
       {state === 'idle' && (
         <View style={[styles.tipsCard, { backgroundColor: C.surfaceContainerLowest, borderColor: C.outlineVariant }]}>
           <View style={styles.tipRow}>
@@ -405,6 +423,7 @@ export default function RecordScreen() {
           </View>
         </View>
       )}
+      </ScrollView>
     </View>
   );
 }
@@ -422,11 +441,14 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   appBarTitle: { fontSize: 22, fontWeight: '700', letterSpacing: -0.3 },
+  scrollView: { flex: 1 },
+  scroll: { paddingBottom: 140 },
+  headerBlock: { paddingHorizontal: 20, paddingTop: 16 },
   centreContainer: {
-    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 32,
+    paddingTop: 12,
   },
   orbContainer: {
     width: 240,
@@ -464,16 +486,17 @@ const styles = StyleSheet.create({
   consentRef: { fontSize: 12, marginBottom: 32, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
   policyBanner: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+    alignItems: 'flex-start',
+    gap: 10,
     paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 12,
+    paddingVertical: 12,
+    borderRadius: 14,
     borderWidth: 1,
-    marginBottom: 16,
-    width: '100%',
+    marginBottom: 8,
   },
-  policyText: { flex: 1, fontSize: 13, fontWeight: '600', lineHeight: 18 },
+  policyCopy: { flex: 1, gap: 2 },
+  policyLabel: { fontSize: 13, fontWeight: '700' },
+  policyText: { fontSize: 13, fontWeight: '500', lineHeight: 18 },
   actionRow: {
     flexDirection: 'row',
     gap: 14,
@@ -499,7 +522,8 @@ const styles = StyleSheet.create({
   actionBtnLabel: { fontSize: 14, fontWeight: '700' },
   tipsCard: {
     marginHorizontal: 20,
-    marginBottom: 120,
+    marginTop: 8,
+    marginBottom: 8,
     borderRadius: 20,
     padding: 18,
     gap: 14,

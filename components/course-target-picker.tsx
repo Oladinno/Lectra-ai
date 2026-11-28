@@ -121,7 +121,7 @@ export function CourseTargetPicker({ getToken, value, onChange, color, muted, ac
   return (
     <View style={styles.wrap}>
       <Text style={[styles.label, { color: muted }]}>Course (required)</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
+      <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
         {options.map((option) => {
           const selected = value?.courseId === option.courseId;
           return (
@@ -146,7 +146,7 @@ export function CourseTargetPicker({ getToken, value, onChange, color, muted, ac
       {value && sessions.length > 0 ? (
         <>
           <Text style={[styles.label, { color: muted }]}>Lecture session</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
+          <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
             {sessions.map((session) => {
               const selected = value.sessionId === session.id;
               return (
