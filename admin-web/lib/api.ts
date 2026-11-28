@@ -117,4 +117,15 @@ export const adminApi = {
       method: "PUT",
       body: JSON.stringify({ configs }),
     }),
+
+  // Course-wide recording policy (admin or lecturer)
+  setRecordingPolicy: (
+    token: string,
+    courseId: string,
+    body: { recording_enabled: boolean; recording_conditions?: string | null },
+  ) =>
+    api<Course>(`/lecturer/courses/${courseId}/recording-policy`, token, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
 };

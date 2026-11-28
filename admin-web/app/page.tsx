@@ -103,6 +103,10 @@ export default function DashboardPage() {
   const [newConfigKey, setNewConfigKey] = useState("");
   const [newConfigValue, setNewConfigValue] = useState("");
 
+  // Recording policy grant modal
+  const [recordingModal, setRecordingModal] = useState<{ courseId: string; courseName: string; currentlyEnabled: boolean } | null>(null);
+  const [recordingConditions, setRecordingConditions] = useState("");
+
   const lecturers = useMemo(() => users.filter((u) => u.role === "lecturer"), [users]);
   const userById = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
 
@@ -489,9 +493,20 @@ export default function DashboardPage() {
                           </button>
                         </td>
                         <td className="px-6 py-3.5">
-                          {course.recording_enabled != null
-                            ? <Badge variant={course.recording_enabled && !course.recording_revoked_at ? "ok" : "danger"}>{course.recording_enabled && !course.recording_revoked_at ? "Enabled" : "Revoked"}</Badge>
-                            : <span className="text-xs text-[var(--muted)]">—</span>}
+                          <div className="flex items-center gap-2">
+                            {course.recording_enabled != null
+                              ? <Badge variant={course.recording_enabled && !course.recording_revoked_at ? "ok" : "danger"}>{course.recording_enabled && !course.recording_revoked_at ? "Enabled" : "Revoked"}</Badge>
+                              : <span className="text-xs text-[var(--muted)]">Not set</span>}
+                            <button disabled={!!busyId}
+                              onClick={() => {
+                                const isEnabled = !!(course.recording_enabled && !course.recording_revoked_at);
+                                setRecordingConditions(course.recording_conditions || "");
+                                setRecordingModal({ courseId: course.id, courseName: `${course.code} — ${course.title}`, currentlyEnabled: isEnabled });
+                              }}
+                              className="rounded-md border border-[var(--line)] bg-[var(--background)] px-2 py-1 text-xs font-medium text-[var(--muted)] transition hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40">
+                              {course.recording_enabled && !course.recording_revoked_at ? "Revoke" : "Grant"}
+                            </button>
+                          </div>
                         </td>
                         <td className="px-6 py-3.5">
                           <select value={course.lecturer_id || ""} disabled={busyId === course.id}
@@ -664,6 +679,61 @@ export default function DashboardPage() {
         )}
 
       </main>
+
+      {/* ── Recording Policy Modal ── */}
+      {recordingModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-[var(--line)] bg-[var(--card)] shadow-[var(--shadow-md)]">
+            <div className="border-b border-[var(--line)] px-6 py-4">
+              <h2 className="font-semibold">
+                {recordingModal.currentlyEnabled ? "Revoke" : "Grant"} recording consent
+              </h2>
+              <p className="mt-0.5 text-sm text-[var(--muted)]">{recordingModal.courseName}</p>
+            </div>
+            <div className="px-6 py-5 space-y-4">
+              <p className="text-sm text-[var(--foreground)]">
+                {recordingModal.currentlyEnabled
+                  ? "Revoking will block all new recordings for this course immediately. Existing approved requests are unaffected until the lecturer or admin revokes them individually."
+                  : "Granting course-wide recording consent allows students with approved requests to record lectures in this course."}
+              </p>
+              {!recordingModal.currentlyEnabled && (
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium">Conditions <span className="text-[var(--muted)]">(optional)</span></label>
+                  <input
+                    value={recordingConditions}
+                    onChange={(e) => setRecordingConditions(e.target.value)}
+                    placeholder="e.g. In-class lectures only, no sharing externally"
+                    className="w-full rounded-lg border border-[var(--line)] px-3.5 py-2.5 text-sm shadow-[var(--shadow-sm)] outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/20"
+                  />
+                </div>
+              )}
+            </div>
+            <div className="flex items-center justify-end gap-3 border-t border-[var(--line)] px-6 py-4">
+              <button onClick={() => setRecordingModal(null)}
+                className="rounded-lg border border-[var(--line)] px-4 py-2 text-sm font-medium text-[var(--muted)] transition hover:bg-[var(--background)]">
+                Cancel
+              </button>
+              <button
+                disabled={busyId === recordingModal.courseId + "-rp"}
+                onClick={() => {
+                  const { courseId, currentlyEnabled } = recordingModal;
+                  run(courseId + "-rp", async () => {
+                    if (!token) return;
+                    await adminApi.setRecordingPolicy(token, courseId, {
+                      recording_enabled: !currentlyEnabled,
+                      recording_conditions: !currentlyEnabled ? recordingConditions || null : null,
+                    });
+                    setRecordingModal(null);
+                  });
+                }}
+                className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold text-white shadow-[var(--shadow-sm)] transition disabled:opacity-60 ${recordingModal.currentlyEnabled ? "bg-[var(--danger)] hover:opacity-90" : "bg-[var(--accent)] hover:bg-[var(--accent-hover)]"}`}>
+                {busyId === recordingModal.courseId + "-rp" && <Spinner />}
+                {recordingModal.currentlyEnabled ? "Revoke access" : "Grant access"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
