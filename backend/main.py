@@ -38,6 +38,7 @@ app.add_middleware(
 def on_startup():
     models.Base.metadata.create_all(bind=database.engine)
     database.ensure_auth_schema()
+    database.seed_admin_user()
 
 async def process_lecture_task(lecture_id: str, temp_file_path: str, db_session_factory):
     """

@@ -96,6 +96,50 @@ def ensure_auth_schema():
         except Exception:
             pass
 
+def seed_admin_user():
+    """
+    Ensure one email/password admin exists when ADMIN_EMAIL is set.
+    ADMIN_PASSWORD is required only when that email is not already a user.
+    An existing account is promoted to admin. Its password is left unchanged.
+    """
+    import os
+    import bcrypt
+    import models
+
+    email = os.getenv("ADMIN_EMAIL", "").strip().lower()
+    password = os.getenv("ADMIN_PASSWORD", "")
+    if not email:
+        return
+
+    db = SessionLocal()
+    try:
+        user = db.query(models.User).filter(models.User.email == email).first()
+        if user is None:
+            if not password:
+                logger.warning("ADMIN_EMAIL is set but that user does not exist and ADMIN_PASSWORD is missing")
+                return
+            user = models.User(
+                email=email,
+                hashed_password=bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8"),
+                auth_provider="email",
+                role="admin",
+                is_active=True,
+            )
+            db.add(user)
+            logger.info("Created admin user %s", email)
+        else:
+            user.role = "admin"
+            user.is_active = True
+            if password and not user.hashed_password:
+                user.hashed_password = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+            logger.info("Promoted %s to admin", email)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Failed to seed admin user")
+    finally:
+        db.close()
+
 def get_db():
     db = SessionLocal()
     try:
